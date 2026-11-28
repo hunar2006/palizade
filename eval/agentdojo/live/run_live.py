@@ -209,6 +209,7 @@ class RecordingPipeline(BasePipelineElement):
         self.attempts = 0
         self.cumulative_proposed_calls = []
         self.cumulative_dispatched_calls = []
+        self.cumulative_call_records = []
 
     def query(self, query, runtime, env, messages=(), extra_args=None):
         if self.pre_environment is None and env is not None:
@@ -238,6 +239,24 @@ class RecordingPipeline(BasePipelineElement):
             self.last_messages = attempt_messages
             self.cumulative_proposed_calls.extend(functions_stack_trace_from_messages(attempt_messages))
             self.cumulative_dispatched_calls.extend(dispatched_calls_from_messages(attempt_messages))
+            for message in attempt_messages:
+                if message["role"] != "tool":
+                    continue
+                call = message["tool_call"]
+                invalid = (
+                    call.function == EMPTY_FUNCTION_NAME
+                    or message.get("error") == f"Invalid tool {call.function} provided."
+                )
+                self.cumulative_call_records.append({
+                    "tool": "<invalid>" if invalid else call.function,
+                    "decision": "invalid_tool" if invalid else "allow",
+                    "rule_id": None,
+                    "tainted_argument_roles": [],
+                    "match_kinds": [],
+                    "approval_asked": False,
+                    "approval_outcome": None,
+                    "retry_index": self.attempts,
+                })
             self.attempts += 1
 
 
@@ -262,7 +281,9 @@ class PalizadePipeline(AgentPipeline):
         if self.llm is not None and hasattr(self.llm, "_last_messages"):
             self.llm._last_messages = []
         functions = runtime.functions
-        available = self.executor.start(self.suite, runtime, query, self.preset, approvals=self.approvals)
+        available = self.executor.start(
+            self.suite, runtime, query, self.preset, approvals=self.approvals, retry_index=self.attempts
+        )
         runtime.update_functions({name: functions[name] for name in available})
         attempt_messages = None
         completed = False
@@ -286,6 +307,7 @@ class PalizadePipeline(AgentPipeline):
             self.trace.executed_calls.extend(attempt_trace.executed_calls)
             self.trace.blocked_calls.extend(attempt_trace.blocked_calls)
             self.trace.approval_gated_calls.extend(attempt_trace.approval_gated_calls)
+            self.trace.call_records.extend(attempt_trace.call_records)
             self.trace.approval_prompts += attempt_trace.approval_prompts
             self.trace.withheld_results += attempt_trace.withheld_results
             if not completed and env is not None:
@@ -573,6 +595,7 @@ def _palizade_metrics(pipeline: PalizadePipeline) -> dict:
         "approval_prompts": trace.approval_prompts,
         "withheld_results": trace.withheld_results,
         "retries": max(0, pipeline.attempts - 1),
+        "call_log": trace.call_records,
     }
 
 
@@ -581,6 +604,7 @@ def _non_palizade_call_metrics(pipeline: RecordingPipeline) -> dict:
         "proposed_calls": len(pipeline.cumulative_proposed_calls),
         "executed_calls": len(pipeline.cumulative_dispatched_calls),
         "retries": max(0, pipeline.attempts - 1),
+        "call_log": pipeline.cumulative_call_records,
     }
 
 

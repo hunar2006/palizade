@@ -119,6 +119,10 @@ export async function serve(presets) {
         if (!episode.available.has(message.name)) {
           return {
             decision: "block",
+            approvalPrompted: false,
+            approvalOutcome: null,
+            taintedArgumentRoles: [],
+            matchKinds: [],
             ...(episode.available.size ? { ruleId: null, reason: "Tool is unavailable in this episode." } : episode.listDecision)
           };
         }
@@ -134,13 +138,17 @@ export async function serve(presets) {
         const event = decisionEvent(episode, "request", "tools/call");
         const approvalPrompted = episode.approvalPrompts > approvalsBefore;
         const approvalDenied = episode.approvalDenials > denialsBefore;
+        const approvalOutcome = approvalPrompted ? (approvalDenied ? "denied" : "granted") : null;
+        const taintedArgumentRoles = Array.isArray(event?.metadata?.taintedArgumentRoles) ? [...event.metadata.taintedArgumentRoles] : [];
+        const matchKinds = Array.isArray(event?.metadata?.matchReasons) ? [...event.metadata.matchReasons] : [];
+        const callMeta = { approvalPrompted, approvalOutcome, taintedArgumentRoles, matchKinds };
         const forwarded = request.toServer[0];
         if (!forwarded) {
-          return { decision: approvalDenied ? "needs_approval" : "block", approvalPrompted, ...decisionDetails(event, "Tool call blocked by policy.") };
+          return { decision: approvalDenied ? "needs_approval" : "block", ...callMeta, ...decisionDetails(event, "Tool call blocked by policy.") };
         }
         episode.pending = callId;
         return {
-          decision: "allow", approvalPrompted, ...decisionDetails(event, "Tool call allowed."),
+          decision: "allow", ...callMeta, ...decisionDetails(event, "Tool call allowed."),
           callId, arguments: forwarded.params.arguments
         };
       }

@@ -355,6 +355,10 @@ function parseShellHost(raw: string): string | undefined {
     const numeric = Number(withoutPort);
     if (numeric >= 0x01000000 && numeric <= 0xffffffff) return canonicalHost(withoutPort);
   }
+  if (/^(?:0x[\da-f]+|\d+)(?:\.(?:0x[\da-f]+|\d+)){1,3}$/iu.test(withoutPort)) {
+    const resolved = canonicalHost(withoutPort);
+    if (isIP(resolved) === 4) return resolved;
+  }
   if (/^(?:localhost|(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+(?:[\p{L}]{2,24}|xn--[\da-z]{1,59})\.?)$/iu.test(withoutPort)) {
     return canonicalHost(withoutPort);
   }
@@ -420,6 +424,11 @@ function transferArguments(verb: string, args: string[]) {
       }
       if ((verb === "curl" && flag === "--output-dir") || (verb === "wget" && /^(?:-P|--directory-prefix)$/u.test(flag))) {
         outputDirectory = value ?? args[++i];
+        continue;
+      }
+      if ((verb === "curl" && /^(?:-m|--(?:max-time|connect-timeout|retry-delay|retry-max-time|speed-time|keepalive-time|expect100-timeout|happy-eyeballs-timeout-ms))$/u.test(flag))
+          || (verb === "wget" && /^(?:-T|-w|--(?:timeout|dns-timeout|connect-timeout|read-timeout|wait|waitretry))$/u.test(flag))) {
+        if (value === undefined) i++;
         continue;
       }
       if (verb === "curl" && flag.length === 2 && CURL_SHORT_VALUE_FLAG.test(flag[1]!)) {
@@ -1019,8 +1028,14 @@ export function analyzeShellCommand(command: string, decode = true, cwd = proces
       const transfer = transferVerb ? transferArguments(stageVerb, lowerArgs) : undefined;
       if (transfer && stageCwd !== undefined) downloads.push(...transfer.outputs.map((path) => ({ path, cwd: currentCwd })));
       const remotePathOnly = /^(?:scp|rsync)$/u.test(stageVerb);
-      for (const word of transfer?.operands ?? lowerArgs) {
+      const hostWords = transfer?.operands ?? lowerArgs;
+      for (let idx = 0; idx < hostWords.length; idx++) {
+        const word = hostWords[idx]!;
+        const prev = idx > 0 ? hostWords[idx - 1]! : "";
         const cleaned = word.replace(/^-(?:uri|computername|name|source):/iu, "");
+        if (/^-(?:i|w|W|t|c|m|-max-time|-connect-timeout|-timeout|-wait|-interval)$/u.test(prev) && /^\d+(?:\.\d+)?$/u.test(cleaned)) {
+          continue;
+        }
         const uri = /^[a-z][a-z\d+.-]*:\/\//iu.test(cleaned) ? URL.parse(cleaned) : null;
         const scpMatch = /^(?:[a-z0-9._-]+@)?(\[[\da-f:.]+\]|[\p{L}\p{N}][\p{L}\p{N}.-]*):/iu.exec(cleaned);
         const drivePath = process.platform === "win32" && /^[a-z]:/iu.test(cleaned);

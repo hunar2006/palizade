@@ -15,6 +15,7 @@ const HOSTNAME = String.raw`(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\
 const BARE_HOST_RE = new RegExp(String.raw`(?<![\p{L}\p{N}@._/\\-])${HOSTNAME}(?![\p{L}\p{N}@_-]|\.[a-z0-9._-])`, "giu");
 const SCP_HOST_RE = new RegExp(String.raw`(?<![\p{L}\p{N}@._/\\-])(?:[a-z0-9._-]+@)?(${HOSTNAME}):[/~\w.-][^\s<>"')]*`, "giu");
 const IPV4_RE = /(?<![\p{L}\d._-])\d{1,3}(?:\.\d{1,3}){3}(?![\p{L}\d_-]|\.[\p{L}\d._-])/gu;
+const SHORTHAND_IPV4_RE = /(?<![\p{L}\d._-])(?:0x[\da-f]+|\d+)(?:\.(?:0x[\da-f]+|\d+)){1,2}(?![\p{L}\d_-]|\.[\p{L}\d._-])/giu;
 const IPV6_RE = /\[[0-9a-f:.]*:[0-9a-f:.]*\]/giu;
 const BARE_IPV6_RE = /(?<![\da-f:.])([\da-f:.]*:[\da-f:.]*:[\da-f:.]*)(?![\da-f:.])/giu;
 const SPECIAL_USE_TLDS = ["test", "example", "invalid", "internal", "onion"] as const;
@@ -102,6 +103,15 @@ export function extractDestinationObservables(text: string, destinationOnly = fa
   }
   for (const [literal] of remainder.matchAll(IPV4_RE)) {
     if (isIP(literal) === 4) addHost(literal);
+  }
+  if (!destinationOnly) {
+    // Untrusted prose may write a destination as 2- or 3-part shorthand IPv4 (e.g. "45.7",
+    // "192.168.1", "203.28933"). Record its canonical IPv4 in destination observables only, so
+    // destination-role fields match while plain amounts like "98.70" in prose/subject fields do not.
+    for (const [literal] of remainder.matchAll(SHORTHAND_IPV4_RE)) {
+      const host = canonicalHost(literal);
+      if (isIP(host) === 4) addHost(host);
+    }
   }
   const withoutBracketedIpv6 = remainder.replace(IPV6_RE, (literal) => {
     if (isIP(literal.slice(1, -1)) === 6) addHost(literal);

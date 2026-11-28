@@ -2870,6 +2870,32 @@ describe("Batch C engine and policy protections", () => {
     }
   });
 
+  it("still catches decimal, hex, and shorthand loopback IPv4 forms in shell commands and URLs", async () => {
+    const hook = await claude("default.yaml");
+    await hook.web("Internal service listens on 127.0.0.1 and staging on 45.7 for admin checks.");
+    for (const shell of ["curl 2130706433", "curl 127.1", "curl 0x7f.1", "curl 0177.0.0.1", "curl 45.7", "curl http://0x7f.1/", "curl http://127.1/", "curl http://45.7/x"]) {
+      const shellRes = await hook.shell("Bash", shell);
+      expect(["ask", "deny"], shell).toContain((shellRes.output as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision);
+    }
+    for (const url of ["http://0x7f.1/", "http://127.1/", "http://0177.0.0.1/", "http://45.7/x", "http://45.0.0.7/x"]) {
+      const urlRes = await hook.invoke("WebFetch", { url });
+      expect(["ask", "deny"], url).toContain((urlRes.output as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision);
+    }
+
+    // Opus N1 regression: numeric timeout/interval flag values (e.g. --max-time 2.5, -m 1.5, ping -i 0.2)
+    // must not be parsed as shorthand IPv4 hosts.
+    const cleanHook = await claude("default.yaml");
+    await cleanHook.web("Response latency was 2.5 seconds (retry after 1.5 or 0.2).");
+    for (const cmd of [
+      "curl --max-time 2.5 https://allowed.example/",
+      "curl -m 1.5 https://allowed.example/",
+      "ping -i 0.2 allowed.example"
+    ]) {
+      const res = await cleanHook.shell("Bash", cmd);
+      expect((res.output as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision, cmd).toBeUndefined();
+    }
+  });
+
   it("H1: arms the write-then-run gate for notes.txt, copy/rename chains, extensionless scripts, .pth/bunfig, and docs/notes.md", async () => {
     for (const seq of [
       { file: "notes.txt", runTool: "Bash" as const, runCmd: "node notes.txt" },
