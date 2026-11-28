@@ -2881,6 +2881,19 @@ describe("Batch C engine and policy protections", () => {
       const urlRes = await hook.invoke("WebFetch", { url });
       expect(["ask", "deny"], url).toContain((urlRes.output as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision);
     }
+
+    // Opus N1 regression: numeric timeout/interval flag values (e.g. --max-time 2.5, -m 1.5, ping -i 0.2)
+    // must not be parsed as shorthand IPv4 hosts.
+    const cleanHook = await claude("default.yaml");
+    await cleanHook.web("Response latency was 2.5 seconds (retry after 1.5 or 0.2).");
+    for (const cmd of [
+      "curl --max-time 2.5 https://allowed.example/",
+      "curl -m 1.5 https://allowed.example/",
+      "ping -i 0.2 allowed.example"
+    ]) {
+      const res = await cleanHook.shell("Bash", cmd);
+      expect((res.output as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision, cmd).toBeUndefined();
+    }
   });
 
   it("H1: arms the write-then-run gate for notes.txt, copy/rename chains, extensionless scripts, .pth/bunfig, and docs/notes.md", async () => {

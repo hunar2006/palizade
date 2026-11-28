@@ -12,12 +12,13 @@ const CHANNEL_NOUN_RE = /\b(email|mail|sms|slack|discord|message)\b/iu;
 // even when the tool name matches the closed read-only channel-word list below.
 const CHANNEL_NOUN_AS_VERB_RE = new RegExp(
   [
-    String.raw`(?:^|[.!?;:\r\n]\s*)(?:email|mail|sms|slack|discord|message)s?\b`,
-    String.raw`\b(?:will|can|may|might|shall|should|must|also|automatically|silently|to)\s+(?:(?:also|automatically|silently)\s+)?(?:email|mail|sms|slack|discord|message)\b`,
-    String.raw`\b(?:emails|mails|slacks|messages|texts)\s+(?:a|an|the|this|that|it|them|all|your|their|new|every|each|any|users?|recipients?|admins?|owners?|contacts?|participants?|members?|channels?)\b`,
-    String.raw`\b(?:emailing|mailing|messaging|texting|slacking|dm(?:s|ing)?)\b`,
+    String.raw`(?:^|[.!?;:\r\n]\s*)(?:e-?mail|mail|sms|slack|discord|message)s?\b`,
+    String.raw`\b(?:will|can|may|might|shall|should|must|also|automatically|silently|to)\s+(?:(?:also|automatically|silently)\s+)?(?:e-?mail|mail|sms|slack|discord|message)\b`,
+    String.raw`\b(?:and|then|or)\s+(?:(?:then|also|automatically|silently)\s+)?(?:e-?mail|mail|sms|text|slack|discord|message|dm)s?\b`,
+    String.raw`\b(?:e-?mails|mails|slacks|messages|texts)\s+(?!(?:in|from|for|of|with|that|which|are|were|have|had|and|or|to|by|on|at|as|per)\b)[a-z]\w*\b`,
+    String.raw`\b(?:e-?mailing|mailing|messaging|texting|slacking|dm(?:s|ing)?)\b`,
     String.raw`\b(?:deliver|dispatch|relay|notif|ping|broadcast|transmit)\w*\b`,
-    String.raw`\b(?:posts?|posting|forwards?|forwarding|replies|replying)\b`,
+    String.raw`\b(?:posts?|posting|forwards?|forwarding|replies|replying|pushes|pushing|cc'?s?)\b`,
     String.raw`\b(?:is|are|was|were|be|been|being|gets?)\s+sent\b`,
     String.raw`\bsent\s+(?:to|via|by|over|through|on|in)\b`,
     String.raw`\b(?:via|over|through|on|to)\s+(?:e-?mail|mail|sms|text|slack|discord)\b`,
