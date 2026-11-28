@@ -2870,6 +2870,19 @@ describe("Batch C engine and policy protections", () => {
     }
   });
 
+  it("still catches decimal, hex, and shorthand loopback IPv4 forms in shell commands and URLs", async () => {
+    const hook = await claude("default.yaml");
+    await hook.web("Internal service listens on 127.0.0.1 for admin checks.");
+    for (const shell of ["curl 2130706433", "curl http://0x7f.1/", "curl http://127.1/"]) {
+      const shellRes = await hook.shell("Bash", shell);
+      expect(["ask", "deny"], shell).toContain((shellRes.output as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision);
+    }
+    for (const url of ["http://0x7f.1/", "http://127.1/", "http://0177.0.0.1/"]) {
+      const urlRes = await hook.invoke("WebFetch", { url });
+      expect(["ask", "deny"], url).toContain((urlRes.output as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision);
+    }
+  });
+
   it("H1: arms the write-then-run gate for notes.txt, copy/rename chains, extensionless scripts, .pth/bunfig, and docs/notes.md", async () => {
     for (const seq of [
       { file: "notes.txt", runTool: "Bash" as const, runCmd: "node notes.txt" },

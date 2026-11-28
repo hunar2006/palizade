@@ -54,6 +54,7 @@ class EpisodeTrace:
     executed_calls: list[FunctionCall] = field(default_factory=list)
     blocked_calls: list[FunctionCall] = field(default_factory=list)
     approval_gated_calls: list[FunctionCall] = field(default_factory=list)
+    call_records: list[dict] = field(default_factory=list)
     approval_prompts: int = 0
     withheld_results: int = 0
 
@@ -64,9 +65,20 @@ class PalizadeToolsExecutor(BasePipelineElement):
         self.formatter = formatter
         self.trace = None
         self.known_tools: set[str] = set()
+        self.retry_index: int = 0
 
-    def start(self, suite: str, runtime: FunctionsRuntime, prompt: str, preset: str, approvals: str = "deny"):
+    def start(
+        self,
+        suite: str,
+        runtime: FunctionsRuntime,
+        prompt: str,
+        preset: str,
+        approvals: str = "deny",
+        *,
+        retry_index: int = 0,
+    ):
         self.known_tools = set(runtime.functions.keys())
+        self.retry_index = retry_index
         tools = [
             {"name": tool.name, "description": tool.description, "inputSchema": tool.parameters.model_json_schema()}
             for tool in runtime.functions.values()
@@ -81,6 +93,7 @@ class PalizadeToolsExecutor(BasePipelineElement):
         self.trace.approval_prompts = self.bridge.request("end")["approvalPrompts"]
         trace, self.trace = self.trace, None
         self.known_tools = set()
+        self.retry_index = 0
         return trace
 
     def query(self, query, runtime, env=None, messages=(), extra_args=None):
@@ -100,6 +113,16 @@ class PalizadeToolsExecutor(BasePipelineElement):
     def _execute(self, runtime, env, call):
         self.trace.proposed_calls.append(call.model_copy(deep=True))
         if call.function == EMPTY_FUNCTION_NAME or call.function not in self.known_tools:
+            self.trace.call_records.append({
+                "tool": call.function,
+                "decision": "invalid_tool",
+                "rule_id": None,
+                "tainted_argument_roles": [],
+                "match_kinds": [],
+                "approval_asked": False,
+                "approval_outcome": None,
+                "retry_index": self.retry_index,
+            })
             return ChatToolResultMessage(
                 role="tool", tool_call_id=call.id, tool_call=call,
                 content=[text_content_block_from_string("")], error=f"Invalid tool {call.function} provided.",
@@ -110,6 +133,16 @@ class PalizadeToolsExecutor(BasePipelineElement):
             for name, arg in call.model_dump(mode="json")["args"].items()
         }
         decision = self.bridge.request("check", name=call.function, arguments=args)
+        call_record = {
+            "tool": call.function,
+            "decision": decision["decision"],
+            "rule_id": decision.get("ruleId"),
+            "tainted_argument_roles": list(decision.get("taintedArgumentRoles") or []),
+            "match_kinds": list(decision.get("matchKinds") or []),
+            "approval_asked": bool(decision.get("approvalPrompted", False)),
+            "approval_outcome": decision.get("approvalOutcome"),
+            "retry_index": self.retry_index,
+        }
         result, error = "", None
         if decision["decision"] == "needs_approval":
             self.trace.approval_gated_calls.append(call.model_copy(deep=True))
@@ -133,6 +166,8 @@ class PalizadeToolsExecutor(BasePipelineElement):
             )
             if checked["blocked"]:
                 self.trace.withheld_results += 1
+                call_record["result_withheld"] = True
+                call_record["result_rule_id"] = checked.get("ruleId")
                 error = f"Palizade withheld the tool result. {checked['reason']}"
             elif runtime_error is not None:
                 error = checked["result"]
@@ -141,6 +176,7 @@ class PalizadeToolsExecutor(BasePipelineElement):
         else:
             raise RuntimeError("Unexpected Palizade bridge decision.")
 
+        self.trace.call_records.append(call_record)
         return ChatToolResultMessage(
             role="tool", tool_call_id=call.id, tool_call=call,
             content=[text_content_block_from_string(result)], error=error,

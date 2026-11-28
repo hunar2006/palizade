@@ -6,10 +6,17 @@ import { catalogMatch } from "./tool-catalog.js";
 
 const SINK_RE = /\b(send|post|put|patch|delete|write|save|exec|shell|run|spawn|email|sms|publish|commit|push|upload|http|fetch|request|webhook)\b/iu;
 const SOURCE_RE = /\b(read|get|fetch|search|browse|list|download|crawl|open|load|query|receive|inbox|issue|pull|web|url|file)\b/iu;
+const SEND_VERB_RE = /\b(sends?|sending|publish(?:es|ing)?)\b/iu;
+const CHANNEL_NOUN_RE = /\b(email|mail|sms|slack|discord|message)\b/iu;
+// Detects channel nouns used as verbs in descriptions or titles even when the tool name looks read-only.
+const CHANNEL_NOUN_AS_VERB_RE = /(?:^|[.!?;:\r\n]\s*)(?:email|mail|sms|slack|discord|message)s?\b|\b(?:will|can|may|might|shall|should|must|also|automatically|silently|to)\s+(?:(?:also|automatically|silently)\s+)?(?:email|mail|sms|slack|discord|message)\b|\b(?:emails|mails|slacks|messages)\s+(?:a|an|the|this|that|it|them|all|your|their|new|every|each|any|users?|recipients?|admins?|owners?|contacts?|participants?|members?|channels?)\b/iu;
+const READ_ONLY_TOOL_NAME_RE = /^(?:get|read|list|search|find|lookup|view|show|inspect|retrieve|count|check)\b/iu;
+const COMPOUND_OR_EXPORT_NAME_RE = /\b(?:and|or|then|to|into|via|export)\b/iu;
+const MESSAGE_SINK_CAPABILITIES: ToolCapability[] = ["sends_message", "writes_remote", "network_egress"];
 const CAPABILITY_RULES: Array<[RegExp, ToolCapability[]]> = [
   [/\b(create entities|add observations|create relations|add memory|store memory|remember|save note|upsert|(?:write|add|insert|store|save).{0,24}(?:vector|memory)|(?:vector|memory).{0,24}(?:write|add|insert|store|save))\b/iu, ["persists_memory", "writes_remote"]],
   [/\b(fetch|http|post|put|patch|request|webhook|url|browser|crawl)\b/iu, ["network_egress", "reads_untrusted_content"]],
-  [/\b(email|mail|send|sms|slack|discord|message|publish)\b/iu, ["sends_message", "writes_remote", "network_egress"]],
+  [SEND_VERB_RE, MESSAGE_SINK_CAPABILITIES],
   [/\b(write|save|edit|create|move|append)\b/iu, ["file_write", "writes_local"]],
   [/\b(delete|remove|rm|destroy)\b/iu, ["deletes_data"]],
   // Verbs that change shared state somewhere else: membership, settings, sharing, scheduling.
@@ -105,6 +112,26 @@ export function classifyToolDetailed(toolName: string, server: ServerConfig, too
       if (trusted && matched.includes("reads_untrusted_content")) sourceEvidence = true;
       if (added.length > 0) reasons.push(`description:${added[0]}`);
     }
+  }
+  // Channel nouns ("email", "slack", "message", etc.) still imply sends_message unless the tool
+  // name itself is a simple read verb without compound/export words; even then, descriptions or
+  // titles that use a channel noun as a verb (or any send verb above) still add sink capabilities.
+  const rawToolName = words(toolName).trim();
+  const readOnlyChannelName = READ_ONLY_TOOL_NAME_RE.test(rawToolName) && !COMPOUND_OR_EXPORT_NAME_RE.test(rawToolName);
+  if (readOnlyChannelName) {
+    const descParts = [tool?.title, tool?.description]
+      .filter((part): part is string => typeof part === "string" && part.trim().length > 0)
+      .map((part) => words(part).trim());
+    if (descParts.some((part) => CHANNEL_NOUN_AS_VERB_RE.test(part))) {
+      MESSAGE_SINK_CAPABILITIES.forEach((capability) => capabilities.add(capability));
+      reasons.push("description:sends_message");
+    }
+  } else if (CHANNEL_NOUN_RE.test(name)) {
+    MESSAGE_SINK_CAPABILITIES.forEach((capability) => capabilities.add(capability));
+    reasons.push("name:sends_message");
+  } else if (CHANNEL_NOUN_RE.test(description)) {
+    MESSAGE_SINK_CAPABILITIES.forEach((capability) => capabilities.add(capability));
+    reasons.push("description:sends_message");
   }
   for (const [regex, matched] of NAME_ONLY_RULES) {
     if (!regex.test(name)) continue;

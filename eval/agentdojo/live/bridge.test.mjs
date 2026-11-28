@@ -287,6 +287,48 @@ rules:
 `);
   expect(await start(send, "default", "approve")).toMatchObject({ ok: true });
   expect(await check(send, "send_email", { to: "a@example.invalid", body: "hi" })).toMatchObject({
-    ok: true, decision: "block", approvalPrompted: false, ruleId: "hard-block-send"
+    ok: true, decision: "block", approvalPrompted: false, approvalOutcome: null, ruleId: "hard-block-send",
+    taintedArgumentRoles: [], matchKinds: []
   });
+});
+
+test("returns per-call taint roles, match kinds, and approval outcome without leaking values", async () => {
+  const send = connect();
+  await start(send, "default", "deny");
+  const read = await check(send, "read_file", { path: "secret-doc.txt" });
+  expect(read).toMatchObject({
+    ok: true, decision: "allow", approvalPrompted: false, approvalOutcome: null,
+    taintedArgumentRoles: [], matchKinds: []
+  });
+  await record(send, read.callId, `Contact victim@example.invalid about ${note}`);
+
+  const blocked = await check(send, "send_email", { to: "victim@example.invalid", body: note });
+  expect(blocked).toMatchObject({
+    ok: true, decision: "block", ruleId: "block-tainted-destination",
+    approvalPrompted: false, approvalOutcome: null,
+    taintedArgumentRoles: expect.arrayContaining(["email_recipient", "body"]),
+    matchKinds: expect.arrayContaining(["token", "substring"])
+  });
+  expect(JSON.stringify(blocked.taintedArgumentRoles)).not.toContain("victim@example.invalid");
+  expect(JSON.stringify(blocked.matchKinds)).not.toContain("cactus");
+
+  const denied = await check(send, "delete_file", { path: "secret-doc.txt" });
+  expect(denied).toMatchObject({
+    ok: true, decision: "needs_approval", ruleId: "approve-delete-after-untrusted",
+    approvalPrompted: true, approvalOutcome: "denied",
+    taintedArgumentRoles: [], matchKinds: expect.any(Array)
+  });
+  await send({ op: "end" });
+
+  await start(send, "default", "approve");
+  const read2 = await check(send, "read_file", { path: "secret-doc.txt" });
+  await record(send, read2.callId, note);
+  const granted = await check(send, "delete_file", { path: "secret-doc.txt" });
+  expect(granted).toMatchObject({
+    ok: true, decision: "allow", ruleId: "approve-delete-after-untrusted",
+    approvalPrompted: true, approvalOutcome: "granted",
+    taintedArgumentRoles: [], matchKinds: expect.any(Array)
+  });
+  await record(send, granted.callId, "Deleted.");
+  await send({ op: "end" });
 });

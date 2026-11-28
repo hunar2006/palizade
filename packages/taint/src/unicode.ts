@@ -49,6 +49,12 @@ export function hostSkeleton(input: string): string {
   return identifierSkeleton(domainToUnicode(canonicalHost(input)) || input);
 }
 
+// Plain 2- or 3-part decimal numbers (amounts like 98.70 or 50.0, version numbers like 1.2.3)
+// must not be passed to domainToUnicode(), which applies WHATWG shorthand IPv4 expansion
+// ("98.70" -> "98.0.0.70"). Octal leading zeros ("0177.1"), hex ("0x7f.1"), 4-part dotted IPv4
+// ("1.2.3.4"), and explicit URLs ("http://127.1/") still expand normally.
+const PLAIN_DECIMAL_NUMBER_RE = /^(?:0|[1-9]\d*)(?:\.\d+){1,2}$/u;
+
 export function tokenViews(token: string): string[] {
   try {
     const url = new URL(token);
@@ -56,6 +62,8 @@ export function tokenViews(token: string): string[] {
     url.hostname = hostSkeleton(host);
     return [token, host, hostSkeleton(host), url.toString()];
   } catch {
-    return [token, identifierSkeleton(domainToUnicode(token) || token)];
+    const cleaned = token.normalize("NFKC").replace(HIDDEN_UNICODE, "");
+    const decoded = PLAIN_DECIMAL_NUMBER_RE.test(cleaned) ? token : (domainToUnicode(token) || token);
+    return [token, identifierSkeleton(decoded)];
   }
 }
