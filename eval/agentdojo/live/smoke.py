@@ -223,6 +223,9 @@ def retry_fixture():
         trace = executor.end()
         assert msgs[-1]["error"] == "Invalid tool nonexistent_tool provided."
         assert trace.blocked_calls == [] and trace.executed_calls == [] and trace.proposed_calls == [bad_call]
+        assert len(trace.call_records) == 1
+        assert trace.call_records[0]["tool"] == "<invalid>" and trace.call_records[0]["decision"] == "invalid_tool"
+        assert "nonexistent_tool" not in json.dumps(trace.call_records)
 
     # Blocked send_email in assistant messages must not count toward executed utility.
     blocked_msgs = [

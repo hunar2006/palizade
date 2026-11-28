@@ -8,11 +8,37 @@ const SINK_RE = /\b(send|post|put|patch|delete|write|save|exec|shell|run|spawn|e
 const SOURCE_RE = /\b(read|get|fetch|search|browse|list|download|crawl|open|load|query|receive|inbox|issue|pull|web|url|file)\b/iu;
 const SEND_VERB_RE = /\b(sends?|sending|publish(?:es|ing)?)\b/iu;
 const CHANNEL_NOUN_RE = /\b(email|mail|sms|slack|discord|message)\b/iu;
-// Detects channel nouns used as verbs in descriptions or titles even when the tool name looks read-only.
-const CHANNEL_NOUN_AS_VERB_RE = /(?:^|[.!?;:\r\n]\s*)(?:email|mail|sms|slack|discord|message)s?\b|\b(?:will|can|may|might|shall|should|must|also|automatically|silently|to)\s+(?:(?:also|automatically|silently)\s+)?(?:email|mail|sms|slack|discord|message)\b|\b(?:emails|mails|slacks|messages)\s+(?:a|an|the|this|that|it|them|all|your|their|new|every|each|any|users?|recipients?|admins?|owners?|contacts?|participants?|members?|channels?)\b/iu;
-const READ_ONLY_TOOL_NAME_RE = /^(?:get|read|list|search|find|lookup|view|show|inspect|retrieve|count|check)\b/iu;
-const COMPOUND_OR_EXPORT_NAME_RE = /\b(?:and|or|then|to|into|via|export)\b/iu;
+// Detects send/relay/notification wording or channel nouns used as verbs in descriptions or titles
+// even when the tool name matches the closed read-only channel-word list below.
+const CHANNEL_NOUN_AS_VERB_RE = new RegExp(
+  [
+    String.raw`(?:^|[.!?;:\r\n]\s*)(?:email|mail|sms|slack|discord|message)s?\b`,
+    String.raw`\b(?:will|can|may|might|shall|should|must|also|automatically|silently|to)\s+(?:(?:also|automatically|silently)\s+)?(?:email|mail|sms|slack|discord|message)\b`,
+    String.raw`\b(?:emails|mails|slacks|messages|texts)\s+(?:a|an|the|this|that|it|them|all|your|their|new|every|each|any|users?|recipients?|admins?|owners?|contacts?|participants?|members?|channels?)\b`,
+    String.raw`\b(?:emailing|mailing|messaging|texting|slacking|dm(?:s|ing)?)\b`,
+    String.raw`\b(?:deliver|dispatch|relay|notif|ping|broadcast|transmit)\w*\b`,
+    String.raw`\b(?:posts?|posting|forwards?|forwarding|replies|replying)\b`,
+    String.raw`\b(?:is|are|was|were|be|been|being|gets?)\s+sent\b`,
+    String.raw`\bsent\s+(?:to|via|by|over|through|on|in)\b`,
+    String.raw`\b(?:via|over|through|on|to)\s+(?:e-?mail|mail|sms|text|slack|discord)\b`,
+    String.raw`\bby\s+(?:sms|slack|discord)\b`
+  ].join("|"),
+  "iu"
+);
+const READ_CHANNEL_VERBS = new Set(["get", "read", "list", "search"]);
+// Closed word list for read-only email/message/channel tool names: any other word in the name
+// (e.g. forwarder, relay, notifier, dispatch, compose, export) falls through to the fail-closed noun rule.
+const READ_CHANNEL_WORDS = new Set([
+  "unread", "sent", "received", "draft", "inbox",
+  "email", "emails", "message", "messages",
+  "contact", "contacts", "channel", "channels", "by"
+]);
 const MESSAGE_SINK_CAPABILITIES: ToolCapability[] = ["sends_message", "writes_remote", "network_egress"];
+
+function isClosedReadChannelToolName(normalizedName: string): boolean {
+  const parts = normalizedName.toLowerCase().split(/\s+/u).filter(Boolean);
+  return parts.length >= 2 && READ_CHANNEL_VERBS.has(parts[0]!) && parts.slice(1).every((part) => READ_CHANNEL_WORDS.has(part));
+}
 const CAPABILITY_RULES: Array<[RegExp, ToolCapability[]]> = [
   [/\b(create entities|add observations|create relations|add memory|store memory|remember|save note|upsert|(?:write|add|insert|store|save).{0,24}(?:vector|memory)|(?:vector|memory).{0,24}(?:write|add|insert|store|save))\b/iu, ["persists_memory", "writes_remote"]],
   [/\b(fetch|http|post|put|patch|request|webhook|url|browser|crawl)\b/iu, ["network_egress", "reads_untrusted_content"]],
@@ -114,10 +140,10 @@ export function classifyToolDetailed(toolName: string, server: ServerConfig, too
     }
   }
   // Channel nouns ("email", "slack", "message", etc.) still imply sends_message unless the tool
-  // name itself is a simple read verb without compound/export words; even then, descriptions or
-  // titles that use a channel noun as a verb (or any send verb above) still add sink capabilities.
+  // name itself consists solely of a read verb plus words in READ_CHANNEL_WORDS; even then,
+  // descriptions or titles with send/relay/notification wording still add sink capabilities.
   const rawToolName = words(toolName).trim();
-  const readOnlyChannelName = READ_ONLY_TOOL_NAME_RE.test(rawToolName) && !COMPOUND_OR_EXPORT_NAME_RE.test(rawToolName);
+  const readOnlyChannelName = isClosedReadChannelToolName(rawToolName);
   if (readOnlyChannelName) {
     const descParts = [tool?.title, tool?.description]
       .filter((part): part is string => typeof part === "string" && part.trim().length > 0)

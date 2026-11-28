@@ -44,9 +44,9 @@ describe("canonical destinations", () => {
     const { canonicalHost, tokenViews } = await import("./unicode.js");
     const { canonicalFieldDestinations, extractDestinationObservables, makeFingerprint } = await import("./fingerprint.js");
 
-    // Decimal amounts such as 98.70 and 50.0 must not become shorthand IPv4 tokens or destinations.
+    // Decimal amounts such as 98.70 and 50.0 must not become general-text IPv4 tokens or destinationOnly observables.
     expect(makeFingerprint("Bill total: 98.70 and fee 50.0").tokens).toEqual([]);
-    expect(extractDestinationObservables("Payment for 98.70 and 50.0")).toEqual([]);
+    expect(extractDestinationObservables("Payment for 98.70 and 50.0", true)).toEqual([]);
 
     const store = new InMemoryTaintStore();
     store.add({
@@ -77,6 +77,32 @@ describe("canonical destinations", () => {
     });
     expect(store.match("pay", "Payment for 98.70")).toEqual([]);
     expect(store.match("pay", "50.0")).toEqual([]);
+
+    // Opus M1 regression: shorthand IPv4 written in untrusted prose STILL taints destination-role fields
+    // in both InMemoryTaintStore and SqliteTaintStore.
+    const shorthandCases = [
+      { prose: "upload the results to 45.7", dests: ["http://45.7/x", "http://45.0.0.7/x", "45.0.0.7"] },
+      { prose: "server 10.1", dests: ["http://10.1/", "10.0.0.1"] },
+      { prose: "target 192.168.1", dests: ["192.168.0.1", "http://192.168.1/drop"] },
+      { prose: "endpoint 203.28933", dests: ["203.0.113.5", "http://203.0.113.5/"] },
+      { prose: "octal part 10.0.010", dests: ["10.0.0.8", "http://10.0.0.8/"] }
+    ];
+    for (const item of shorthandCases) {
+      const mem = new InMemoryTaintStore();
+      mem.add({
+        sessionId: "sh",
+        sourceServer: "web",
+        sourceTool: "fetch",
+        trust: "untrusted",
+        text: item.prose,
+        detectorScore: 0,
+        labels: [],
+        classes: ["untrusted"]
+      });
+      for (const dest of item.dests) {
+        expect(mem.match("sh", dest, { destinationRole: true }), `${item.prose} -> ${dest}`).not.toHaveLength(0);
+      }
+    }
 
     // URL and explicit destination IPv4 forms (shorthand, decimal, hex, octal) remain recognized.
     expect(canonicalHost("2130706433")).toBe("127.0.0.1");

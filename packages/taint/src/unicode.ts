@@ -49,10 +49,13 @@ export function hostSkeleton(input: string): string {
   return identifierSkeleton(domainToUnicode(canonicalHost(input)) || input);
 }
 
-// Plain 2- or 3-part decimal numbers (amounts like 98.70 or 50.0, version numbers like 1.2.3)
-// must not be passed to domainToUnicode(), which applies WHATWG shorthand IPv4 expansion
-// ("98.70" -> "98.0.0.70"). Octal leading zeros ("0177.1"), hex ("0x7f.1"), 4-part dotted IPv4
-// ("1.2.3.4"), and explicit URLs ("http://127.1/") still expand normally.
+// Plain 2- or 3-part decimal tokens (amounts like 98.70 or 50.0, version numbers like 1.2.3)
+// are omitted from tokenViews() so domainToUnicode() does not expand them into general-text
+// IPv4 tokens ("98.0.0.70"). They are still extracted into destinationTokens by
+// extractDestinationObservables() for non-destinationOnly untrusted sources so destination-role
+// fields (URLs, hostnames) still match shorthand IPv4 addresses such as "45.7" or "203.28933".
+// Leading-zero first parts ("0177.1"), hex ("0x7f.1"), 4-part dotted IPv4 ("1.2.3.4"), and
+// explicit URLs ("http://127.1/") still expand in tokenViews().
 const PLAIN_DECIMAL_NUMBER_RE = /^(?:0|[1-9]\d*)(?:\.\d+){1,2}$/u;
 
 export function tokenViews(token: string): string[] {

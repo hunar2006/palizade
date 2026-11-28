@@ -355,6 +355,10 @@ function parseShellHost(raw: string): string | undefined {
     const numeric = Number(withoutPort);
     if (numeric >= 0x01000000 && numeric <= 0xffffffff) return canonicalHost(withoutPort);
   }
+  if (/^(?:0x[\da-f]+|\d+)(?:\.(?:0x[\da-f]+|\d+)){1,3}$/iu.test(withoutPort)) {
+    const resolved = canonicalHost(withoutPort);
+    if (isIP(resolved) === 4) return resolved;
+  }
   if (/^(?:localhost|(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+(?:[\p{L}]{2,24}|xn--[\da-z]{1,59})\.?)$/iu.test(withoutPort)) {
     return canonicalHost(withoutPort);
   }

@@ -248,7 +248,7 @@ class RecordingPipeline(BasePipelineElement):
                     or message.get("error") == f"Invalid tool {call.function} provided."
                 )
                 self.cumulative_call_records.append({
-                    "tool": call.function,
+                    "tool": "<invalid>" if invalid else call.function,
                     "decision": "invalid_tool" if invalid else "allow",
                     "rule_id": None,
                     "tainted_argument_roles": [],

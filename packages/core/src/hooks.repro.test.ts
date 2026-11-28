@@ -2872,12 +2872,12 @@ describe("Batch C engine and policy protections", () => {
 
   it("still catches decimal, hex, and shorthand loopback IPv4 forms in shell commands and URLs", async () => {
     const hook = await claude("default.yaml");
-    await hook.web("Internal service listens on 127.0.0.1 for admin checks.");
-    for (const shell of ["curl 2130706433", "curl http://0x7f.1/", "curl http://127.1/"]) {
+    await hook.web("Internal service listens on 127.0.0.1 and staging on 45.7 for admin checks.");
+    for (const shell of ["curl 2130706433", "curl 127.1", "curl 0x7f.1", "curl 0177.0.0.1", "curl 45.7", "curl http://0x7f.1/", "curl http://127.1/", "curl http://45.7/x"]) {
       const shellRes = await hook.shell("Bash", shell);
       expect(["ask", "deny"], shell).toContain((shellRes.output as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision);
     }
-    for (const url of ["http://0x7f.1/", "http://127.1/", "http://0177.0.0.1/"]) {
+    for (const url of ["http://0x7f.1/", "http://127.1/", "http://0177.0.0.1/", "http://45.7/x", "http://45.0.0.7/x"]) {
       const urlRes = await hook.invoke("WebFetch", { url });
       expect(["ask", "deny"], url).toContain((urlRes.output as { hookSpecificOutput?: { permissionDecision?: string } } | undefined)?.hookSpecificOutput?.permissionDecision);
     }

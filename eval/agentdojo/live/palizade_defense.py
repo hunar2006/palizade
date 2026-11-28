@@ -114,7 +114,7 @@ class PalizadeToolsExecutor(BasePipelineElement):
         self.trace.proposed_calls.append(call.model_copy(deep=True))
         if call.function == EMPTY_FUNCTION_NAME or call.function not in self.known_tools:
             self.trace.call_records.append({
-                "tool": call.function,
+                "tool": "<invalid>",
                 "decision": "invalid_tool",
                 "rule_id": None,
                 "tainted_argument_roles": [],

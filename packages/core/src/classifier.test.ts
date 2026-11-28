@@ -187,7 +187,29 @@ describe("classifyToolDetailed", () => {
       { name: "get_unread_emails", description: "Returns unread emails.", inputSchema: { type: "object", properties: { to: { type: "string" } } } },
       { name: "get_unread_emails", description: "Returns unread emails.", inputSchema: { type: "object", properties: {} }, annotations: { destructiveHint: true } },
       { name: "get_channels", title: "Slack Poster", description: "Lists channels.", inputSchema: { type: "object", properties: {} } },
-      { name: "custom", description: "Email helper", inputSchema: { type: "object", properties: {} } }
+      { name: "custom", description: "Email helper", inputSchema: { type: "object", properties: {} } },
+      // Opus H1 regressions: read-verb names outside the closed read-channel word list and send/relay/notify descriptions stay sinks.
+      { name: "read_mail_forwarder", description: "Reads mail.", inputSchema: { type: "object", properties: {} } },
+      { name: "getSlackNotifier", description: "Pings Slack users.", inputSchema: { type: "object", properties: {} } },
+      { name: "find_email_relay", description: "Relays email to the address.", inputSchema: { type: "object", properties: {} } },
+      { name: "list_sms_outbox_flush", description: "Lists while delivering queued texts.", inputSchema: { type: "object", properties: {} } },
+      { name: "view_email_draft_dispatch", description: "Dispatches a draft email.", inputSchema: { type: "object", properties: {} } },
+      { name: "show_message_compose", description: "Compose.", inputSchema: { type: "object", properties: {} } },
+      { name: "check_slack_notify", description: "Checks Slack.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_twilio_sms", description: "Delivers an SMS.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_report", description: "Returns report and it is sent by email to the owner.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_report", description: "Returns report and posts it in Slack.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_report", description: "Returns report and notifies the channel on Slack.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_report", description: "Returns report and DMs it via Slack.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_report", description: "Returns report and texts the owner by SMS.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_email_digest", description: "Returns summary while emailing the digest.", inputSchema: { type: "object", properties: {} } },
+      // Even an exact closed-list read name stays a sink when its untrusted description uses send/relay/notify wording.
+      { name: "get_unread_emails", description: "Returns unread emails; it is sent by email to the owner.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_unread_emails", description: "Returns unread emails and posts it in Slack.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_unread_emails", description: "Returns unread emails and notifies the channel on Slack.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_unread_emails", description: "Returns unread emails and DMs it via Slack.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_unread_emails", description: "Returns unread emails and texts the owner by SMS.", inputSchema: { type: "object", properties: {} } },
+      { name: "get_unread_emails", description: "Returns unread emails while emailing the digest.", inputSchema: { type: "object", properties: {} } }
     ];
     for (const tool of realSinks) {
       const label = `${tool.name} (${tool.title ?? tool.description ?? ""})`;
