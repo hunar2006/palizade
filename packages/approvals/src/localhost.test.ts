@@ -115,7 +115,7 @@ describe("LocalhostApprovalProvider", () => {
       server: "fetch",
       tool: "post_data",
       method: "tools/call",
-      reason: "Tainted content is flowing into a sink tool.",
+      reason: 'Tool: "post_data"\n--- Call arguments ---\n"$.body" = "<script>one\\ntwo</script>"',
       taintIds: ["taint_1"],
       summary: "post_data wants to run with one taint match.",
       timeoutMs: 1_000
@@ -136,6 +136,7 @@ describe("LocalhostApprovalProvider", () => {
     expect((await fetch(new URL("/", inbox))).status).toBe(403);
     expect(approvalPage).toContain("Palizade approval required");
     expect(approvalPage).toContain("post_data");
+    expect(approvalPage).toContain('<pre>Tool: &quot;post_data&quot;\n--- Call arguments ---\n&quot;$.body&quot; = &quot;&lt;script&gt;one\\ntwo&lt;/script&gt;&quot;</pre>');
     expect(approvalPage).not.toMatch(/<script|requestAnimationFrame|fps/iu);
 
     const approvePath = approvalPage.match(/action="([^"]*approved=true[^"]*)"/u)?.[1];
@@ -169,6 +170,13 @@ describe("LocalhostApprovalProvider", () => {
     const replay = await fetch(approveUrl, { method: "POST", headers: { Cookie: cookie } });
     expect(replay.status).toBe(403);
     expect(await replay.text()).toContain("Invalid or expired approval token");
+  });
+
+  it("denies a timed-out human-only prompt even with allow as the fallback", async () => {
+    const provider = new LocalhostApprovalProvider({ defaultDecision: "allow", port: 0, openBrowser: false });
+    expect(await provider.requestApproval(createApprovalRequest({
+      sessionId: "test", reason: "Review a destination", requireHuman: true, taintIds: [], summary: "Sample action", timeoutMs: 25
+    }))).toMatchObject({ approved: false, reason: "localhost approval timed out; defaulted to deny" });
   });
 
   it("returns the approval inbox and file path if the browser launcher is unavailable and the request times out", async () => {

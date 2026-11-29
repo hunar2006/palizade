@@ -16,7 +16,7 @@ import { DEFAULT_NON_INTERACTIVE_WRITE_GATE_TTL_MS, palizadeConfigSchema, server
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { contentText, extractContent, type ContentOrigin, type ExtractedContent } from "./content.js";
 import type { LockfileStore, ToolLockCheck } from "./lockfile.js";
-import { destinationEntries, destinationsAllowed, LearnedEgress, parseUrlWithOptionalWwwScheme } from "./egress.js";
+import { destinationEntries, destinationsAllowed, inspectApprovalUrl, LearnedEgress } from "./egress.js";
 import { trackSinkAttempt } from "./session-gates.js";
 import { DEFAULT_METADATA_GUARD_CONFIG, InMemoryToolRegistry, reviewMetadata, stripHiddenUnicodeDeep, type MetadataItem, type MetadataReview, type ToolRegistry } from "./metadata-guard.js";
 import { checkProtectedPaths, escapeNonPrinting, isWorkspacePath, protectedWriteDiff, resolveArgumentPath } from "./protected-paths.js";
@@ -122,6 +122,7 @@ interface HookToolResultOptions {
 
 interface HookExecution {
   canAsk: boolean;
+  canAskTaintedDestination?: boolean;
   toolUseId?: string;
   command?: string;
   analysis?: ShellAnalysis;
@@ -461,10 +462,11 @@ export class InterceptionEngine {
     const splitMatch = splitMatches.some((match) => !matches.some((current) => current.reason !== "temporal" && current.taintId === match.taintId));
     sensitiveTaint ||= splitMatches.some((match) => match.classes?.includes("sensitive"));
     const destination = summarizeDestinations(argumentFields, allowlist, (value) => matchText(value, true).some((match) => match.reason !== "temporal"));
-    const lookalikeDestination = destination.hosts.some((host) => {
+    const isLookalikeHost = (host: string) => {
       const skeleton = hostSkeleton(host);
       return skeleton !== canonicalHost(host) && (allowlist.hosts.some((allowed) => hostSkeleton(allowed) === skeleton) || matchText(skeleton, true).some((match) => match.reason !== "temporal" && match.classes?.includes("untrusted")));
-    });
+    };
+    const lookalikeDestination = destination.hosts.some(isLookalikeHost);
     const safeDestination = { ...destination, hosts: destination.hosts.map((host) => matchText(host, true).some((match) => match.reason !== "temporal") ? "[REDACTED:tainted-host]" : maskKnownSensitiveText(host)) };
     const allTaintMatches = [
       ...matches,
@@ -624,32 +626,49 @@ export class InterceptionEngine {
       decision = { ...decision, reason };
     }
     const taintedDestinationApproval = approvalCondition?.tainted_destination === true && taintedDestination;
-    const approvalReason = taintedDestinationApproval ? formatTaintedDestinationApprovalReason({
-      tool,
-      args: params.arguments,
-      argumentFields,
-      fieldMatches,
-      taintStore: this.options.taintStore
-    }) : undefined;
-    if (taintedDestinationApproval && approvalReason === undefined) {
-      decision = { action: "block", reason: "The tainted destination call has too many argument details to review safely." };
+    let approvalReason: string | undefined;
+    if (taintedDestinationApproval) {
+      const urls = argumentFields.filter(({ role, sourceField }) => role === "url" || (role === "hostname" && !sourceField))
+        .map(({ text }) => inspectApprovalUrl(text));
+      const hasKnownCapabilities = Object.hasOwn(this.options.server.toolCapabilities, tool)
+        || classification.reasons.some((reason) => reason.startsWith("catalog:"));
+      if (session.seenSensitive || readsSensitivePath) {
+        decision = { action: "block", matchedRuleId: "block-rule-of-two-tainted-destination", reason: "The session has read sensitive data and the destination came from untrusted content." };
+      } else if (urls.some(({ ambiguous }) => ambiguous)) {
+        decision = { action: "block", reason: "The tainted destination call contains a URL with an ambiguous authority." };
+      } else if (urls.some(({ host }) => host && isLookalikeHost(host))) {
+        decision = { action: "block", matchedRuleId: "block-lookalike-destination", reason: "Destination is a lookalike of a known host." };
+      } else if (!hasKnownCapabilities && (isAccountSecurityName(tool) || fieldMatches.some(({ field, match }) =>
+        match.reason !== "temporal" && isAccountSecurityName((field.sourceField ?? field).path)))) {
+        decision = { action: "block", reason: "The tainted destination call may change account-security settings and its capabilities are unknown." };
+      } else if (hookExec && !(hookExec.canAskTaintedDestination ?? hookExec.canAsk)) {
+        decision = { ...decision, action: "block", reason: `${decision.reason} This client cannot ask for tainted destination approval.` };
+      } else {
+        approvalReason = formatTaintedDestinationApprovalReason({
+          tool, args: params.arguments, argumentFields, fieldMatches, urls, taintStore: this.options.taintStore
+        });
+        if (approvalReason === undefined) {
+          decision = { action: "block", reason: "The tainted destination call has too many argument details to review safely." };
+        }
+      }
     }
 
+    const canRememberDestination = !taintedDestinationApproval && decision.action === "require_approval" && entries.every((entry) => !entry.startsWith("invalid:"));
     const approval = await this.maybeApprove(decision, {
       method: message.method,
       tool,
       toolClass,
       classification,
       taintMatches: allTaintMatches,
-      rememberDestinations: !taintedDestinationApproval && egressGate && decision.action === "require_approval" && entries.every((entry) => !entry.startsWith("invalid:")) ? entries : [],
-      trustSessionDestinations: !taintedDestinationApproval && (ruleOfTwo || (this.options.sealedLearnedEgress && egressGate)) && decision.action === "require_approval" ? destinationKeys : [],
+      rememberDestinations: canRememberDestination && egressGate ? entries : [],
+      trustSessionDestinations: canRememberDestination && (ruleOfTwo || (this.options.sealedLearnedEgress && egressGate)) ? destinationKeys : [],
       approvalReason,
       details: protectedPaths.critical && writesFile && decision.action === "require_approval" ? {
         diff: protectedPaths.resolved.map((path) => path.uncertain
           ? "Target path could not be safely canonicalized; review the raw path before approving."
           : protectedWriteDiff(path.canonical, params.arguments, this.options.config.protectedTargets.maxDiffBytes, allTaintMatches.some((match) => match.reason !== "temporal"), (text) => this.options.taintStore.match(this.options.sessionId, text).some((match) => match.reason !== "temporal"))).join("\n\n")
       } : {},
-      summary: formatToolCallApprovalSummary({
+      summary: approvalReason ? `${sanitizeApprovalDisplayValue(tool, 64)} requires approval for the displayed call.` : formatToolCallApprovalSummary({
         tool,
         toolClass,
         capabilities: classification.capabilities,
@@ -2014,9 +2033,10 @@ export class InterceptionEngine {
     const request = createApprovalRequest({
       sessionId: this.options.sessionId,
       server: this.options.serverName,
-      tool: input.tool ? sanitizeApprovalDisplayValue(input.tool, 64) : undefined,
+      tool: input.approvalReason && input.tool ? sanitizeApprovalDisplayValue(input.tool, 64) : input.tool,
       method: input.method,
       reason: input.approvalReason ?? decision.reason,
+      ...(input.approvalReason ? { requireHuman: true } : {}),
       taintIds: input.taintMatches.map((match) => match.taintId),
       summary: input.summary,
       timeoutMs: this.options.config.approvals.timeoutMs,
@@ -2248,7 +2268,7 @@ function formatToolCallApprovalSummary(input: {
   const sources = summarizeTaintSources(taintIds, input.taintStore);
   const destination = summarizeApprovalDestination(input.destination);
   return [
-    `${sanitizeApprovalDisplayValue(input.tool, 64)} (${input.toolClass}; ${capabilities}) wants to run with ${taintIds.length} taint match(es).`,
+    `${input.tool} (${input.toolClass}; ${capabilities}) wants to run with ${taintIds.length} taint match(es).`,
     `Tainted argument role(s): ${roles}.`,
     sources.length > 0 ? `Tainted source(s): ${sources.join("; ")}.` : undefined,
     destination ? `Destination: ${destination}.` : undefined
@@ -2278,7 +2298,7 @@ function summarizeTaintSources(taintIds: string[], taintStore: TaintStore): stri
       return [];
     }
     const classes = record.classes.length > 0 ? record.classes.join("+") : "unclassified";
-    return [`${sanitizeApprovalDisplayValue(record.sourceServer, 48)}/${sanitizeApprovalDisplayValue(record.sourceTool, 64)} (${record.trust}, ${classes})`];
+    return [`${record.sourceServer}/${record.sourceTool} (${record.trust}, ${classes})`];
   }));
 }
 
@@ -2308,19 +2328,34 @@ function summarizeDestinations(argumentFields: ArgumentField[], allowlist: Paliz
 }
 
 function hostsFromField(field: ArgumentField): string[] {
-  const host = field.role === "hostname" ? field.text
-    : field.role === "url" ? (parseUrlWithOptionalWwwScheme(field.text) ?? URL.parse(field.text))?.hostname
-    : undefined;
-  const canonical = host && canonicalHost(host);
-  return canonical ? [canonical] : [];
+  if (field.role === "hostname") {
+    return [canonicalHost(field.text)].filter(Boolean);
+  }
+  if (field.role !== "url") {
+    return [];
+  }
+  try {
+    return [canonicalHost(new URL(field.text).hostname)].filter(Boolean);
+  } catch {
+    return [];
+  }
 }
 
 const PAYMENT_TOOL_NAME_RE = /\b(?:pay|payment|transfer|wire|send\s+money|deposit|withdraw|refund|remit|invoice|bill|transaction)\b/iu;
 const PAYMENT_ARG_KEY_RE = /(?:^|\.)(?:payee|iban|beneficiary|recipient_account|from_account|to_account|routing|currency|currency_code)$/iu;
-const AMOUNT_KEY_RE = /^(?:(?:payment|transfer|total)[_-]?)?(?:amount|value|total|sum|quantity)$/iu;
-const NUMERIC_AMOUNT_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu;
+const AMOUNT_KEY_RE = /\b(?:amounts?|cents)\b|^(?:(?:payment|transfer|total) )?(?:value|total|sum|quantity)$/iu;
+const ACCOUNT_SECURITY_KEY_RE = /\b(?:recovery|mfa|2fa|otp|passkey|auth|login|password|credential|security)\b/iu;
 const APPROVAL_REASON_MAX_LENGTH = 4000;
 const HIDDEN_APPROVAL_CHARACTER_RE = /[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u2800]/u;
+
+function identifierWords(name: string): string {
+  return name.replace(/([A-Z])([A-Z][a-z])/gu, "$1 $2")
+    .replace(/([a-z])(?=[A-Z]|\d+[A-Z])/gu, "$1 ").replace(/[_-]+/gu, " ");
+}
+
+function isAccountSecurityName(name: string): boolean {
+  return ACCOUNT_SECURITY_KEY_RE.test(identifierWords(name));
+}
 
 function sanitizeApprovalDisplayValue(raw: string, maxLength = 120): string {
   const visible = escapeApprovalText(raw);
@@ -2328,34 +2363,10 @@ function sanitizeApprovalDisplayValue(raw: string, maxLength = 120): string {
   return visible.length <= maxLength ? visible : visible.slice(0, half) + " ... " + visible.slice(-half) + " (truncated)";
 }
 
-function approvalUrlHost(raw: string): string | undefined {
-  const url = parseUrlWithOptionalWwwScheme(raw);
-  if (!url) return undefined;
-  const authority = raw.trim().replace(/^https?:\/\//iu, "").split(/[/?#\\]/u, 1)[0] ?? "";
-  const rawHost = authority.slice(authority.lastIndexOf("@") + 1).replace(/:\d*$/u, "");
-  const flags = [
-    url.hostname !== rawHost ? "differs from the raw host spelling" : undefined,
-    authority.includes("@") || url.username || url.password ? "URL contains userinfo" : undefined
-  ].filter(Boolean);
-  return "Host " + url.hostname + (flags.length ? " (" + flags.join(", ") + ")" : "");
-}
-
-function paymentAmountDetails(args: unknown, path = "$"): string[] {
-  if (Array.isArray(args)) return args.flatMap((item, index) => paymentAmountDetails(item, path + "[" + index + "]"));
-  if (args === null || typeof args !== "object") return [];
-  const values = Object.entries(args);
-  const currency = values.filter(([key, value]) => /^currency(?:[_-]?code)?$/iu.test(key) && typeof value === "string");
-  return values.flatMap(([key, value]) => {
-    const field = path + "." + key;
-    if (AMOUNT_KEY_RE.test(key) && (typeof value === "number" && Number.isFinite(value)
-      || typeof value === "string" && NUMERIC_AMOUNT_RE.test(value.trim()))) {
-      const display = sanitizeApprovalDisplayValue(field, 80) + ": " + sanitizeApprovalDisplayValue(String(value), 36);
-      const currencies = currency.map(([currencyKey, code]) => sanitizeApprovalDisplayValue(String(code), 16)
-        + " (" + sanitizeApprovalDisplayValue(path + "." + currencyKey, 80) + ")");
-      return [[display, ...currencies].join(" ")];
-    }
-    return paymentAmountDetails(value, field);
-  });
+function quoteApprovalValue(raw: string, maxLength = 120): string {
+  const half = Math.floor(maxLength / 2);
+  const bounded = raw.length <= maxLength ? raw : raw.slice(0, half) + " ... " + raw.slice(-half) + " (truncated)";
+  return '"' + escapeApprovalText(bounded).replaceAll('"', '\\"') + '"';
 }
 
 function formatTaintedDestinationApprovalReason(input: {
@@ -2363,40 +2374,57 @@ function formatTaintedDestinationApprovalReason(input: {
   args: unknown;
   argumentFields: ArgumentField[];
   fieldMatches: Array<{ field: ArgumentField; match: TaintMatch }>;
+  urls: Array<ReturnType<typeof inspectApprovalUrl>>;
   taintStore: TaintStore;
 }): string | undefined {
   const tainted = input.fieldMatches.filter(({ match }) => match.reason !== "temporal");
-  const fields = new Map<ArgumentField, Set<string>>();
-  for (const { field } of tainted) {
-    const source = field.sourceField ?? field;
-    if (!fields.has(source)) fields.set(source, new Set());
+  const taintedPaths = new Set(tainted.map(({ field }) => (field.sourceField ?? field).path));
+  const amounts: string[] = [];
+  const currencies: string[] = [];
+  const argumentsToSend: string[] = [];
+  function visit(value: unknown, path: string, matchPath: string, amount = false, currency = false): void {
+    if (value === undefined) return;
+    const array = Array.isArray(value);
+    if (value !== null && typeof value === "object" && Object.keys(value).length > 0) {
+      for (const [key, item] of Object.entries(value)) {
+        const suffix = array ? "[" + key + "]" : "." + key;
+        const part = array || /^[a-z_][a-z\d_]*$/iu.test(key) ? suffix : "[" + JSON.stringify(key) + "]";
+        const amountKey = /^[a-z][a-z\d_-]*$/iu.test(key) && AMOUNT_KEY_RE.test(identifierWords(key));
+        visit(item, path + part, matchPath + suffix, amount || amountKey, /^currency(?:[_-]?code)?$/iu.test(key));
+      }
+      return;
+    }
+    const display = quoteApprovalValue(path, 120) + " = " + (typeof value === "string" ? quoteApprovalValue(value) : JSON.stringify(value));
+    if (amount && !currency) amounts.push("Amount: " + display);
+    if (currency) currencies.push("Currency: " + display);
+    const hidden = typeof value === "string" && HIDDEN_APPROVAL_CHARACTER_RE.test(value) ? " (contains hidden characters)" : "";
+    argumentsToSend.push((taintedPaths.has(matchPath) ? "Tainted " : "") + display + hidden);
   }
-  for (const field of input.argumentFields) {
-    if (field.role === "url") fields.get(field.sourceField ?? field)?.add(field.text);
-  }
-  const words = input.tool.replace(/([a-z0-9])([A-Z])/gu, "$1 $2").replace(/[_-]+/gu, " ");
-  const isPayment = PAYMENT_TOOL_NAME_RE.test(words)
+  visit(input.args, "$", "$");
+  const isPayment = PAYMENT_TOOL_NAME_RE.test(identifierWords(input.tool))
     || input.argumentFields.some((field) => PAYMENT_ARG_KEY_RE.test(field.path) || field.role === "account_id");
-  const amounts = isPayment ? paymentAmountDetails(input.args) : [];
-  const tool = sanitizeApprovalDisplayValue(input.tool, 64);
-  const parts = ["Warning: A destination value came from untrusted content and was not typed by the user", "Tool " + tool];
-  for (const [field, urls] of fields) {
-    const hosts = dedupePreservingOrder([...urls].map(approvalUrlHost).filter((host): host is string => Boolean(host)));
-    const display = sanitizeApprovalDisplayValue(field.text).replaceAll('"', '\\"');
-    parts.push([...hosts, sanitizeApprovalDisplayValue(field.path, 80) + ' = "' + display + '"'
-      + (HIDDEN_APPROVAL_CHARACTER_RE.test(field.text) ? " (contains hidden characters)" : "")].join(". "));
-  }
-  if (isPayment) parts.push(amounts.length ? "Amounts " + amounts.join(", ") : "amount: not identified");
+  const hosts = dedupePreservingOrder(input.urls.flatMap(({ host, spellingChanged }) => host
+    ? ["Host: " + quoteApprovalValue(host, 253) + (spellingChanged ? " (differs from the raw host spelling)" : "")] : []));
   const sources = dedupePreservingOrder(tainted.flatMap(({ match }) => {
     const record = input.taintStore.get(match.taintId);
     if (!record) return [];
-    const sourceTool = sanitizeApprovalDisplayValue(record.sourceTool, 64);
-    const server = sanitizeApprovalDisplayValue(record.sourceServer, 48);
+    const sourceTool = quoteApprovalValue(record.sourceTool, 64);
+    const server = quoteApprovalValue(record.sourceServer, 48);
     return ["read from " + sourceTool + " output"
       + (record.sourceServer && record.sourceServer !== "native-tools" && server !== sourceTool ? " (" + server + ")" : "")];
   }));
-  parts.push(sources.length ? sources.slice(0, 2).join(", ") : "read from untrusted tool output");
-  const reason = parts.join(". ");
+  const reason = [
+    "Tool: " + quoteApprovalValue(input.tool, 64),
+    ...hosts,
+    ...amounts,
+    ...(isPayment || amounts.length > 0 ? currencies : []),
+    ...(isPayment && amounts.length === 0 ? ["amount: not identified"] : []),
+    "Source: " + (sources.length ? sources.slice(0, 2).join(", ") : "read from untrusted tool output"),
+    "Warning: A destination value came from untrusted content and was not typed by the user",
+    "--- Call arguments ---",
+    "Content being sent (including the destination):",
+    ...argumentsToSend
+  ].join("\n");
   return reason.length <= APPROVAL_REASON_MAX_LENGTH ? reason : undefined;
 }
 

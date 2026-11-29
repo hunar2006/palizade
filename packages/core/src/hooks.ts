@@ -1816,6 +1816,7 @@ export async function evaluateHookEvent(input: {
         inspectionOnly,
         hookExec: {
           canAsk: input.client !== "codex" && input.client !== "gemini",
+          canAskTaintedDestination: input.client === "claude-code",
           ...(toolUseId ? { toolUseId } : {}),
           ...(hookCommand !== undefined && analysis ? {
             command: hookCommand, analysis,

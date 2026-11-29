@@ -5,6 +5,7 @@ export interface ApprovalRequest {
   tool?: string | undefined;
   method?: string | undefined;
   reason: string;
+  requireHuman?: boolean;
   taintIds: string[];
   summary: string;
   details?: Record<string, unknown> | undefined;

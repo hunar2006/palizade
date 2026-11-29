@@ -683,11 +683,11 @@ describe("evaluateHookEvent (Codex)", () => {
     }
   });
 
-  it("asks on Claude Code and Cursor for tainted destinations under interactive.yaml, and fails closed to deny on Codex and Gemini", async () => {
+  it("asks on Claude Code and denies on Cursor, Codex and Gemini for tainted destinations", async () => {
     const interactivePath = join(process.cwd(), "policies", "interactive.yaml");
     for (const [client, expectedDecision] of [
       ["claude-code", "ask"],
-      ["cursor", "ask"],
+      ["cursor", "deny"],
       ["codex", "deny"],
       ["gemini", "deny"]
     ] as const) {
@@ -749,7 +749,7 @@ describe("evaluateHookEvent (Codex)", () => {
             hookSpecificOutput: { permissionDecision: expectedDecision }
           });
         } else if (client === "cursor") {
-          expect(wwwResult.output).toMatchObject({ permission: "ask" });
+          expect(wwwResult.output).toMatchObject({ permission: "deny" });
         } else {
           expect(wwwResult.output).toMatchObject({ decision: "deny" });
         }
@@ -759,6 +759,19 @@ describe("evaluateHookEvent (Codex)", () => {
           expect(wwwResult.reason).toContain("read from");
         } else {
           expect(wwwResult.reason).toContain("cannot ask");
+        }
+        const store = new SqliteTaintStore(config.taint.sqlite, { scope: "profile", profileId: config.taint.profileId, keyPath: config.taint.keyPath, sessionScope: "client", runId: "host-run" });
+        try {
+          expect(store.getSession(sessionId).quarantine).toBeDefined();
+        } finally {
+          store.close();
+        }
+        if (client === "cursor") {
+          const quarantineAsk = await evaluateHookEvent({
+            config, client, event: "beforeMCPExecution", sessionId,
+            payload: { conversation_id: sessionId, cwd: workspace, tool_name: "fetch_web", tool_input: JSON.stringify({ url: "https://example.test" }) }
+          });
+          expect(quarantineAsk.output).toMatchObject({ permission: "ask" });
         }
       } finally {
         await cleanup();

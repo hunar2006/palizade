@@ -11,10 +11,11 @@ export class TerminalApprovalProvider implements ApprovalProvider {
   constructor(private readonly options: TerminalApprovalOptions = { defaultDecision: "deny" }) {}
 
   async requestApproval(request: ApprovalRequest): Promise<ApprovalDecision> {
+    const fallback = request.requireHuman ? "deny" : this.options.defaultDecision;
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
       return {
-        approved: this.options.defaultDecision === "allow",
-        reason: `non-interactive terminal defaulted to ${this.options.defaultDecision}`
+        approved: fallback === "allow",
+        reason: `non-interactive terminal defaulted to ${fallback}`
       };
     }
 
@@ -34,8 +35,8 @@ export class TerminalApprovalProvider implements ApprovalProvider {
       };
     } catch {
       return {
-        approved: this.options.defaultDecision === "allow",
-        reason: `approval timed out; defaulted to ${this.options.defaultDecision}`
+        approved: fallback === "allow",
+        reason: `approval timed out; defaulted to ${fallback}`
       };
     } finally {
       rl.close();
@@ -46,7 +47,8 @@ export class TerminalApprovalProvider implements ApprovalProvider {
 export class StaticApprovalProvider implements ApprovalProvider {
   constructor(private readonly approved: boolean, private readonly reason = "static approval provider") {}
 
-  async requestApproval(_request: ApprovalRequest): Promise<ApprovalDecision> {
+  async requestApproval(request: ApprovalRequest): Promise<ApprovalDecision> {
+    if (request.requireHuman && this.approved) return { approved: false, reason: "human approval unavailable", approver: "static" };
     return {
       approved: this.approved,
       reason: this.reason,

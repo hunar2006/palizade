@@ -47,12 +47,13 @@ export class LocalhostApprovalProvider implements ApprovalProvider {
   }
 
   async requestApproval(request: ApprovalRequest): Promise<ApprovalDecision> {
+    const fallback = request.requireHuman ? "deny" : this.options.defaultDecision;
     try {
       await this.ensureServer();
     } catch (error) {
       return {
-        approved: this.options.defaultDecision === "allow",
-        reason: `localhost approval server failed (${error instanceof Error ? error.message : String(error)}); defaulted to ${this.options.defaultDecision}`,
+        approved: fallback === "allow",
+        reason: `localhost approval server failed (${error instanceof Error ? error.message : String(error)}); defaulted to ${fallback}`,
         approver: "localhost"
       };
     }
@@ -63,8 +64,8 @@ export class LocalhostApprovalProvider implements ApprovalProvider {
       const newBatch = this.pending.size === 0;
       const timeout = setTimeout(() => {
         void this.settlePending(request.id, {
-          approved: this.options.defaultDecision === "allow",
-          reason: `localhost approval timed out; defaulted to ${this.options.defaultDecision}`,
+          approved: fallback === "allow",
+          reason: `localhost approval timed out; defaulted to ${fallback}`,
           approver: "localhost",
           approvalUrl: inboxUrl,
           approvalFile: this.pendingUrlFile

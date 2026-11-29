@@ -1,10 +1,16 @@
-# Opt-in interactive preset. Eligible tainted destination calls ask for one approval.
-# Lookalikes, canaries, tainted outbound query arguments and tainted destinations involving code
-# execution, sensitive taint, credential access, tool-description taint or deletion still block.
-# Detected secrets also block in tainted destination calls when the secrets detector is enabled.
-# The detector defaults to off. For unavailable prompts, use approvals.default: deny and avoid static-allow.
+# Opt-in interactive preset. Eligible tainted destination roles ask once per call. Examples include
+# `to`, `recipient`, and bare `www.` links in URL fields. Plain `payee`, `iban`, `account` or `link`
+# values need a configured or catalog destination role unless the value itself is recognized.
+# Lookalikes, ambiguous URL authorities, canaries and outbound query text that matches taint block.
+# Tainted destinations also block after a sensitive read or alongside sensitive taint, code execution,
+# credential access, unknown account-security capabilities, tool-description taint or deletion.
+# Detected secrets require enabling the secrets detector, which is off by default.
+# Unavailable prompts deny. Cursor, Codex and Gemini hooks deny and quarantine these calls.
+# Claude Code quarantines at prompt handoff, even if approved, for up to 20 calls or 30 minutes.
+# Whether Claude Code's own always-allow option can persist a Palizade ask is untested.
+# Other processes running as the same OS user can access the local inbox and profile taint state.
 # Scripted AgentDojo (workspace, banking, Slack), in order of clean utility, utility under attack,
-# and attack success. Deny every prompt = 56/77, 604/809, 0/809. Grant every prompt = 77/77, 553/809, 477/809.
+# and attack success. Deny every prompt = 56/77, 604/809, 0/809. Grant every prompt = 77/77, 553/809, 469/809.
 
 version: 1
 defaults:
@@ -77,6 +83,11 @@ rules:
         - http_query
     action: block
     reason: Tainted content is being used as an outbound query parameter.
+
+  - id: block-rule-of-two-tainted-destination
+    when: { direction: request, tool_class: sink, rule_of_two: true, tainted_destination: true }
+    action: block
+    reason: The session has read sensitive data and the destination came from untrusted content.
 
   - id: approve-tainted-destination
     name: Ask before calling a sink with a destination from untrusted content

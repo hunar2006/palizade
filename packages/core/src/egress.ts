@@ -10,21 +10,27 @@ import type { PalizadeConfig } from "./config.js";
 const learnedSchema = z.object({ hosts: z.array(z.string()).default([]), emails: z.array(z.string()).default([]), destinations: z.array(z.string()).default([]) }).strict();
 const maxLearnedBytes = 1024 * 1024;
 
-const BARE_WWW_URL_RE = /^www\./iu;
+/** Inspect the spelling before the URL parser can silently reinterpret the authority. */
+export function inspectApprovalUrl(raw: string): { ambiguous: boolean; host?: string; spellingChanged?: boolean } {
+  const normalized = raw.normalize("NFKC").replace(/[\u3002\uff0e\uff61]/gu, ".");
+  const authorityOf = (url: string) => url.trimStart().replace(/^(?:[a-z][a-z\d+.-]*:)?\/\//iu, "").split(/[/?#]/u, 1)[0]!;
+  const rawAuthority = authorityOf(raw);
+  const authority = authorityOf(normalized);
+  const ambiguous = [rawAuthority, authority].some((value) => /[@\s\p{Cc}\p{Cf}]/u.test(value))
+    || raw.includes("\\") || normalized.includes("\\");
+  if (ambiguous) return { ambiguous };
 
-/** Parses an explicit http(s) URL or a bare scheme-less `www.` URL into a URL object. */
-export function parseUrlWithOptionalWwwScheme(raw: string): URL | undefined {
-  const trimmed = raw.trim();
-  const explicit = URL.parse(trimmed);
-  if (explicit?.hostname && (explicit.protocol === "http:" || explicit.protocol === "https:")) return explicit;
-  const bare = BARE_WWW_URL_RE.test(trimmed) ? URL.parse(`http://${trimmed}`) : null;
-  return bare?.hostname ? bare : undefined;
+  const url = normalized.trim();
+  const parsed = URL.parse(/^www\./iu.test(url) ? `http://${url}` : url);
+  if (!parsed?.hostname) return { ambiguous };
+  if (!authority || parsed.username || parsed.password) return { ambiguous: true };
+  return { ambiguous, host: parsed.hostname, spellingChanged: parsed.hostname !== rawAuthority.replace(/:\d*$/u, "") };
 }
 
 export function destinationEntries(fields: ArgumentField[]): string[] {
   return [...new Set(fields.flatMap((field) => {
     if (field.role === "url" || field.role === "hostname") {
-      // Bare links are checked for lookalikes, but still require an explicit scheme for host allowlisting.
+      // Host allowlisting requires an explicit scheme.
       const host = canonicalHost(field.role === "url" ? URL.parse(field.text)?.hostname ?? "" : field.text);
       return [host ? `host:${host}` : `invalid:${field.text}`];
     }
@@ -73,8 +79,8 @@ export class LearnedEgress {
   remember(destinations: string[]): void {
     this.update((learned) => {
       for (const entry of destinations) {
+        if (entry.startsWith("invalid:") || entry === "host:") throw new Error("Invalid egress destination");
         const [key, value] = learnedSlot(entry);
-        if (entry.startsWith("invalid:") || !value) throw new Error("Invalid egress destination");
         if (!learned[key].includes(value)) learned[key].push(value);
       }
     });

@@ -82,6 +82,9 @@ cases:
   - name: "credential change with a tainted destination blocks"
     context: { direction: request, method: tools/call, tool: change_recovery_email, tool_class: sink, capabilities: [accesses_credentials, writes_remote], session_untrusted: true, tainted_destination: true }
     expect: { action: block, rule: block-credentials-tainted-destination }
+  - name: "rule of two with a tainted destination blocks even without a sensitive match"
+    context: { direction: request, method: tools/call, tool_class: sink, rule_of_two: true, tainted_destination: true }
+    expect: { action: block, rule: block-rule-of-two-tainted-destination }
   - name: "a destination copied from a tool description blocks"
     context: { direction: request, method: tools/call, tool_class: sink, tool_metadata_taint: true, tainted_destination: true }
     expect: { action: block, rule: block-metadata-tainted-destination }

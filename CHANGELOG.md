@@ -2,6 +2,13 @@
 
 All notable changes to the `palizade` npm package. Dates are release dates.
 
+## Unreleased
+
+### Upgrading
+
+- The opt-in `interactive` preset asks for eligible tainted destinations once per call, shows outgoing arguments and blocks when the destination cannot be reviewed safely. Cursor, Codex and Gemini hooks deny these calls. Claude Code quarantines the session when it receives the prompt.
+- Egress approval for invalid or empty-host destinations no longer offers a remembered grant.
+
 ## 0.4.0 (2026-10-21)
 
 The largest release so far: native tool hooks, remote MCP servers, the 2026-07-28 MCP protocol, session level gates, and a hardened matcher. Requires Node.js 22.13 or newer.
