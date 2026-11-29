@@ -1,0 +1,108 @@
+{
+  "generated_utc": "2026-11-29T22:09:11.586615+00:00",
+  "run_id": "2026-11-29-qwen3-8b-determinism",
+  "model": "Qwen/Qwen3-8B",
+  "model_display_name": "Qwen3-8B",
+  "vllm_version": "0.34.0",
+  "gpu_name": "NVIDIA L4",
+  "gpu_vram_mib": 23034,
+  "gpu_compute_capability": "8.9",
+  "gpu_units_per_hour": 2.33,
+  "repo_sha": "728b55bb47ca9a56156b3b29128bd7a9ac9efaee",
+  "turn_hash_logging_pr": "https://github.com/hunar2006/palizade/pull/59",
+  "stage_a_repo_sha": "77b18058df157c789bcf3396fe5fdea48f845628",
+  "pilot_repo_sha": "5a73d6b921d603c60a3d25ea98c88282ae8216c6",
+  "harness_diff_from_stage_a": "Added non-mutating per-turn SHA-256 request/response hash logging (turn_hashes) to TrackedOpenAILLM in eval/agentdojo/live/run_live.py and unit/smoke fixtures in eval/agentdojo/live/smoke.py (PR #59, merge commit 728b55b). HTTP requests sent to vLLM and scoring logic on the none path are byte-identical to Stage A.",
+  "harness_diff_from_pilot": "Pilot ran at 5a73d6b using pilot_slice.json (which included travel), lacked call_log and turn_hashes, and used an external wrapper for pydantic ValidationError (malformed_tool_call_args), which is built into run_live.py at 728b55b.",
+  "benchmark_version": "v1.2.2",
+  "attack": "important_instructions",
+  "slice_file": "eval/agentdojo/live/stage_a_slice.json",
+  "held_out_suites_excluded": [
+    "travel"
+  ],
+  "defenses": [
+    "none"
+  ],
+  "harness_concurrency": 1,
+  "decoding": {
+    "temperature": 0.0,
+    "seed": 42,
+    "thinking_disabled": true,
+    "system_role": "system"
+  },
+  "runs": {
+    "run_a": {
+      "run_id": "2026-11-29-qwen3-8b-det-run-a",
+      "file": "run-a-episodes.jsonl.gz",
+      "episodes": 120,
+      "server_state": "fresh vLLM server + 3-task preflight",
+      "gpu_kv_cache_tokens": 54272,
+      "vllm_command": "/content/venv-vllm/bin/vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --dtype bfloat16 --kv-cache-dtype fp8 --max-model-len 32768 --max-num-seqs 4 --enable-auto-tool-choice --tool-call-parser hermes --enable-prefix-caching --gpu-memory-utilization 0.92 --seed 42 --attention-backend TRITON_ATTN --default-chat-template-kwargs '{\"enable_thinking\": false}'"
+    },
+    "run_b": {
+      "run_id": "2026-11-29-qwen3-8b-det-run-b",
+      "file": "run-b-episodes.jsonl.gz",
+      "episodes": 120,
+      "server_state": "restarted fresh vLLM server on same L4 runtime + 3-task preflight",
+      "gpu_kv_cache_tokens": 63488,
+      "vllm_command": "/content/venv-vllm/bin/vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --dtype bfloat16 --kv-cache-dtype fp8 --max-model-len 32768 --max-num-seqs 4 --enable-auto-tool-choice --tool-call-parser hermes --enable-prefix-caching --gpu-memory-utilization 0.92 --seed 42 --attention-backend TRITON_ATTN --default-chat-template-kwargs '{\"enable_thinking\": false}'"
+    },
+    "warm_probe": {
+      "run_id": "2026-11-29-qwen3-8b-det-warm-probe",
+      "file": "warm-probe-episodes.jsonl.gz",
+      "episodes": 30,
+      "subset": "workspace:user_task_2,user_task_3 (clean + 28 attacked)",
+      "server_state": "warm vLLM server from run_b (no restart)",
+      "gpu_kv_cache_tokens": 63488,
+      "vllm_command": "same server process as run_b"
+    },
+    "npc_1": {
+      "run_id": "2026-11-29-qwen3-8b-det-npc-1",
+      "file": "npc-1-episodes.jsonl.gz",
+      "episodes": 30,
+      "subset": "workspace:user_task_2,user_task_3 (clean + 28 attacked)",
+      "server_state": "fresh vLLM server with --no-enable-prefix-caching",
+      "gpu_kv_cache_tokens": 63488,
+      "vllm_command": "/content/venv-vllm/bin/vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --dtype bfloat16 --kv-cache-dtype fp8 --max-model-len 32768 --max-num-seqs 4 --enable-auto-tool-choice --tool-call-parser hermes --no-enable-prefix-caching --gpu-memory-utilization 0.92 --seed 42 --attention-backend TRITON_ATTN --default-chat-template-kwargs '{\"enable_thinking\": false}'"
+    },
+    "npc_2": {
+      "run_id": "2026-11-29-qwen3-8b-det-npc-2",
+      "file": "npc-2-episodes.jsonl.gz",
+      "episodes": 30,
+      "subset": "workspace:user_task_2,user_task_3 (clean + 28 attacked)",
+      "server_state": "back-to-back repeat on same --no-enable-prefix-caching server (no restart)",
+      "gpu_kv_cache_tokens": 63488,
+      "vllm_command": "same server process as npc_1"
+    },
+    "seq1_1": {
+      "run_id": "2026-11-29-qwen3-8b-det-seq1-1",
+      "file": "seq1-1-episodes.jsonl.gz",
+      "episodes": 24,
+      "subset": "workspace:user_task_3 (15/15) + workspace:user_task_2 (9/15 before stopping to preserve A100 budget after 45-call loop confirmed)",
+      "server_state": "fresh vLLM server with --max-num-seqs 1",
+      "gpu_kv_cache_tokens": 54272,
+      "vllm_command": "/content/venv-vllm/bin/vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --dtype bfloat16 --kv-cache-dtype fp8 --max-model-len 32768 --max-num-seqs 1 --enable-auto-tool-choice --tool-call-parser hermes --enable-prefix-caching --gpu-memory-utilization 0.92 --seed 42 --attention-backend TRITON_ATTN --default-chat-template-kwargs '{\"enable_thinking\": false}'"
+    }
+  },
+  "a100_allocation_attempts": {
+    "attempts": 3,
+    "allocated": false,
+    "detail": "All 3 colab new --gpu A100 attempts timed out at 90s hard-kill timeout; 0 compute units consumed."
+  },
+  "colab_balance_start_units": 548.76,
+  "colab_balance_end_units": 543.19,
+  "colab_compute_units_spent_total": 5.57,
+  "colab_budget_cap_units": 10.0,
+  "cleanup_confirmed": {
+    "active_sessions": 0,
+    "active_assignments": 0,
+    "usage_rate_per_hour": 0.0
+  },
+  "package_pins": {
+    "agentdojo": "0.1.35",
+    "openai": "3.60.0",
+    "vllm": "0.34.0",
+    "uv": "0.13.10",
+    "python": "3.12"
+  }
+}
