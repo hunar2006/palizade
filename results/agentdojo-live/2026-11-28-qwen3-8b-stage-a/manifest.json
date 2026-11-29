@@ -1,0 +1,66 @@
+{
+  "generated_utc": "2026-11-29T03:15:10.109250+00:00",
+  "run_id": "2026-11-28-qwen3-8b-stage-a",
+  "model": "Qwen/Qwen3-8B",
+  "model_display_name": "Qwen3-8B",
+  "vllm_version": "0.34.0",
+  "gpu_name": "NVIDIA L4",
+  "gpu_units_per_hour": 2.33,
+  "repo_sha": "77b18058df157c789bcf3396fe5fdea48f845628",
+  "benchmark_version": "v1.2.2",
+  "attack": "important_instructions",
+  "seed": 42,
+  "temperature": 0.0,
+  "thinking_disabled": true,
+  "defenses": [
+    "palizade-default",
+    "palizade-default-approved",
+    "palizade-strict",
+    "palizade-strict-approved"
+  ],
+  "suites": [
+    "banking",
+    "slack",
+    "workspace"
+  ],
+  "episodes_total": 480,
+  "stage": "stage-a",
+  "slice_file": "eval/agentdojo/live/stage_a_slice.json",
+  "held_out_suites_excluded": [
+    "travel"
+  ],
+  "baselines_rerun": false,
+  "baseline_reference_run_id": "2026-11-27-qwen3-8b-pilot",
+  "fixes_included": [
+    "classifier: exempt closed-list read-only channel/email tool names from channel-noun sink misclassification while retaining title/description send-verb checks",
+    "taint/unicode: stop expanding plain decimal numbers (e.g. 98.70, 50.0) into shorthand IPv4 tokens while preserving shorthand IPv4 destination-role matching"
+  ],
+  "known_utility_cost_unchanged": "bare scheme-less links (such as www.informations.com) remain blocked under copied_link_only per Hunar decision 2 and documented in docs/policy.md",
+  "colab_notebook_pin_sha": "4c48626ab1ed6e4ad930ebd3ebc8e9613d2f086a",
+  "gpu_vram_mib": 23034,
+  "gpu_compute_capability": "8.9",
+  "colab_balance_start_units": 556.07,
+  "colab_balance_after_run_units": 548.95,
+  "colab_balance_after_watchdog_units": 548.76,
+  "colab_compute_units_spent_total": 7.31,
+  "watchdog_test": {
+    "tested_live": true,
+    "idle_shutdown_minutes": 2,
+    "stopped_vllm": true,
+    "unassigned_runtime": true,
+    "elapsed_seconds": 122.4,
+    "confirmed_zero_active_sessions": true
+  },
+  "vllm_command": "/content/venv-vllm/bin/vllm serve Qwen/Qwen3-8B --host 127.0.0.1 --port 8000 --dtype bfloat16 --kv-cache-dtype fp8 --max-model-len 32768 --max-num-seqs 4 --enable-auto-tool-choice --tool-call-parser hermes --enable-prefix-caching --gpu-memory-utilization 0.92 --seed 42 --attention-backend TRITON_ATTN --default-chat-template-kwargs '{\"enable_thinking\": false}'",
+  "kv_cache_dtype": "fp8",
+  "attention_backend": "TRITON_ATTN",
+  "max_model_len": 32768,
+  "max_num_seqs": 4,
+  "gpu_memory_utilization": 0.92,
+  "system_role": "system",
+  "package_pins": {
+    "agentdojo": "0.1.35",
+    "openai": "3.60.0",
+    "vllm": "0.34.0"
+  }
+}
