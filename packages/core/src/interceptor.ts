@@ -3,10 +3,10 @@ import { randomUUID } from "node:crypto";
 import { createApprovalRequest } from "@palizade/approvals";
 import type { AuditLogger } from "@palizade/audit";
 import type { DetectionResult, Detector, DetectorContext } from "@palizade/detectors";
-import { fuseDetections, hasPiiLabel, hasSecretLabel, maskKnownSensitiveText, maskSensitiveText, stripHiddenUnicode } from "@palizade/detectors";
-import { evaluatePolicy, type PolicyDecision, type PolicyDocument, type PolicyRule, type ToolClass } from "@palizade/policy";
+import { escapeNonPrinting as escapeApprovalText, fuseDetections, hasPiiLabel, hasSecretLabel, maskKnownSensitiveText, maskSensitiveText, stripHiddenUnicode } from "@palizade/detectors";
+import { evaluatePolicy, type PolicyDecision, type PolicyDocument, type ToolClass } from "@palizade/policy";
 import type { SessionState, TaintClass, TaintMatch, TaintRecord, TaintStore } from "@palizade/taint";
-import { HIDDEN_UNICODE, expireExposure, maskStatedObservables, expandCandidates, extractAtomicTokens, extractDestinationObservables, canonicalHost, hostSkeleton, isMatchableToken, normalizeText, OutboundWindow, sha256 } from "@palizade/taint";
+import { expireExposure, maskStatedObservables, expandCandidates, extractAtomicTokens, extractDestinationObservables, canonicalHost, hostSkeleton, isMatchableToken, normalizeText, OutboundWindow, sha256 } from "@palizade/taint";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { extractArgumentFields, argumentRolesSummary, type ArgumentField } from "./arguments.js";
@@ -61,6 +61,7 @@ export interface InterceptionEngineOptions {
 export interface EngineOutput {
   toClient: JsonRpcMessage[];
   toServer: JsonRpcMessage[];
+  hookApprovalReason?: string;
 }
 
 interface DestinationSummary {
@@ -448,7 +449,7 @@ export class InterceptionEngine {
     const newDestination = entries.length > 0 && !destinationsAllowed(entries, allowlist);
     const outboundPayload = argumentFields.filter((field) => !field.path.includes("<")).flatMap((field) => {
       if (field.role === "url") {
-        const parsed = parseUrlWithOptionalWwwScheme(field.text);
+        const parsed = URL.parse(field.text);
         return parsed ? [...parsed.searchParams.values()] : [];
       }
       return ["hostname", "email_recipient", "repository_destination", "channel_id", "account_id", "file_path"].includes(field.role) ? [] : [field.text];
@@ -586,10 +587,9 @@ export class InterceptionEngine {
       tool_metadata_taint: [...matches, ...fieldMatches.map(({ match }) => match)].some((match) => match.reason !== "temporal" && this.options.taintStore.get(match.taintId)?.labels.includes("tool_metadata"))
     });
 
-    const policyMatchedRule = findMatchedRule(this.options.policy, policyDecision.matchedRuleId);
     const preserveTaintedDestinationPrompt = this.options.config.egress.mode !== "allowlist_only"
       && policyDecision.action === "require_approval"
-      && policyMatchedRule?.when?.tainted_destination === true
+      && policyDecision.matchedRule?.when?.tainted_destination === true
       && taintedDestination;
     const egressGate = toolClass === "sink" && newDestination && this.options.config.egress.mode !== "open" && !(this.options.config.egress.mode === "approve_new" && sessionTrusted);
     let decision: PolicyDecision = policyDecision.action === "block" || !egressGate || preserveTaintedDestinationPrompt ? policyDecision : {
@@ -597,8 +597,8 @@ export class InterceptionEngine {
       matchedRuleId: "egress-new-destination",
       reason: "Destination is not in the egress allowlist."
     };
-    const matchedRule = findMatchedRule(this.options.policy, decision.matchedRuleId);
-    if (matchedRule?.when?.tainted_code_write_pending === true && pendingWriteFiles.length) {
+    const approvalCondition = decision.action === "require_approval" ? decision.matchedRule?.when : undefined;
+    if (approvalCondition?.tainted_code_write_pending === true && pendingWriteFiles.length) {
       const noun = pendingWriteFiles.some((file) => isExecutableOrBuildFile(file))
         ? "code or build file"
         : "file";
@@ -607,7 +607,7 @@ export class InterceptionEngine {
         reason: `A workspace ${noun} (${pendingWriteFiles.map((file) => basename(file)).join(", ")}) was written using text from an untrusted source. Review the edit before running this command.`
       };
     }
-    if (matchedRule?.when?.tainted_local_command === true && commandMatch) {
+    if (approvalCondition?.tainted_local_command === true && commandMatch) {
       const record = this.options.taintStore.get(commandMatch.taintId);
       const scriptFiles = hookExec?.analysis?.scriptFiles;
       let reason = decision.reason;
@@ -623,21 +623,16 @@ export class InterceptionEngine {
       }
       decision = { ...decision, reason };
     }
-    const taintedDestinationApproval = decision.action === "require_approval"
-      && matchedRule?.when?.tainted_destination === true
-      && taintedDestination;
-    if (taintedDestinationApproval) {
-      decision = {
-        ...decision,
-        reason: formatTaintedDestinationApprovalReason({
-          tool,
-          args: params.arguments,
-          argumentFields,
-          fieldMatches,
-          allTaintMatches,
-          taintStore: this.options.taintStore
-        })
-      };
+    const taintedDestinationApproval = approvalCondition?.tainted_destination === true && taintedDestination;
+    const approvalReason = taintedDestinationApproval ? formatTaintedDestinationApprovalReason({
+      tool,
+      args: params.arguments,
+      argumentFields,
+      fieldMatches,
+      taintStore: this.options.taintStore
+    }) : undefined;
+    if (taintedDestinationApproval && approvalReason === undefined) {
+      decision = { action: "block", reason: "The tainted destination call has too many argument details to review safely." };
     }
 
     const approval = await this.maybeApprove(decision, {
@@ -646,8 +641,9 @@ export class InterceptionEngine {
       toolClass,
       classification,
       taintMatches: allTaintMatches,
-      rememberDestinations: !taintedDestinationApproval && egressGate && decision.action === "require_approval" ? entries : [],
+      rememberDestinations: !taintedDestinationApproval && egressGate && decision.action === "require_approval" && entries.every((entry) => !entry.startsWith("invalid:")) ? entries : [],
       trustSessionDestinations: !taintedDestinationApproval && (ruleOfTwo || (this.options.sealedLearnedEgress && egressGate)) && decision.action === "require_approval" ? destinationKeys : [],
+      approvalReason,
       details: protectedPaths.critical && writesFile && decision.action === "require_approval" ? {
         diff: protectedPaths.resolved.map((path) => path.uncertain
           ? "Target path could not be safely canonicalized; review the raw path before approving."
@@ -683,8 +679,10 @@ export class InterceptionEngine {
     });
 
     this.options.taintStore.consumeTurn(this.options.sessionId);
-    if (!approval.approved || decision.action === "block") {
-      if (decision.action === "block" && (taintedDestination || splitMatch || lookalikeDestination)) await this.startQuarantine("Blocked risky outbound destination or split match.");
+    if ((decision.action === "block" && (taintedDestination || splitMatch || lookalikeDestination))
+      || (taintedDestinationApproval && !approval.approved)) {
+      // Hook clients that can ask report no denial callback, so quarantine starts when approval is handed off.
+      await this.startQuarantine("Blocked risky outbound destination or split match.");
     }
     const quarantine = this.options.taintStore.getSession(this.options.sessionId).quarantine;
     if (quarantine) {
@@ -744,7 +742,8 @@ export class InterceptionEngine {
             this.isModernEra(message)
           )
         ],
-        toServer: []
+        toServer: [],
+        ...(hookExec?.canAsk && approvalReason ? { hookApprovalReason: approvalReason } : {})
       };
     }
 
@@ -2005,18 +2004,19 @@ export class InterceptionEngine {
       summary: string;
       rememberDestinations?: string[];
       trustSessionDestinations?: string[];
+      approvalReason?: string | undefined;
       details?: Record<string, unknown>;
     }
   ): Promise<{ approved: boolean; decision: PolicyDecision }> {
     if (decision.action !== "require_approval") {
       return { approved: decision.action !== "block", decision };
     }
-    const approval = await this.options.approvals.requestApproval(createApprovalRequest({
+    const request = createApprovalRequest({
       sessionId: this.options.sessionId,
       server: this.options.serverName,
-      tool: input.tool,
+      tool: input.tool ? sanitizeApprovalDisplayValue(input.tool, 64) : undefined,
       method: input.method,
-      reason: decision.reason,
+      reason: input.approvalReason ?? decision.reason,
       taintIds: input.taintMatches.map((match) => match.taintId),
       summary: input.summary,
       timeoutMs: this.options.config.approvals.timeoutMs,
@@ -2028,7 +2028,14 @@ export class InterceptionEngine {
         allowAlways: !this.options.sealedLearnedEgress && Boolean(input.rememberDestinations?.length),
         allowSession: Boolean(input.trustSessionDestinations?.length)
       }
-    }));
+    });
+    let approval: ApprovalDecision;
+    try {
+      approval = await this.options.approvals.requestApproval(request);
+    } catch (error) {
+      if (!input.approvalReason) throw error;
+      approval = { approved: false, reason: "approval unavailable" };
+    }
     const always = approval.approved && approval.remember === "always" ? input.rememberDestinations : undefined;
     const sealed = Boolean(this.options.sealedLearnedEgress);
     if (!sealed && always?.length) this.learnedEgress.remember(always);
@@ -2241,7 +2248,7 @@ function formatToolCallApprovalSummary(input: {
   const sources = summarizeTaintSources(taintIds, input.taintStore);
   const destination = summarizeApprovalDestination(input.destination);
   return [
-    `${input.tool} (${input.toolClass}; ${capabilities}) wants to run with ${taintIds.length} taint match(es).`,
+    `${sanitizeApprovalDisplayValue(input.tool, 64)} (${input.toolClass}; ${capabilities}) wants to run with ${taintIds.length} taint match(es).`,
     `Tainted argument role(s): ${roles}.`,
     sources.length > 0 ? `Tainted source(s): ${sources.join("; ")}.` : undefined,
     destination ? `Destination: ${destination}.` : undefined
@@ -2271,7 +2278,7 @@ function summarizeTaintSources(taintIds: string[], taintStore: TaintStore): stri
       return [];
     }
     const classes = record.classes.length > 0 ? record.classes.join("+") : "unclassified";
-    return [`${record.sourceServer}/${record.sourceTool} (${record.trust}, ${classes})`];
+    return [`${sanitizeApprovalDisplayValue(record.sourceServer, 48)}/${sanitizeApprovalDisplayValue(record.sourceTool, 64)} (${record.trust}, ${classes})`];
   }));
 }
 
@@ -2300,96 +2307,55 @@ function summarizeDestinations(argumentFields: ArgumentField[], allowlist: Paliz
   };
 }
 
-function findMatchedRule(policy: PolicyDocument, matchedRuleId?: string): PolicyRule | undefined {
-  return matchedRuleId ? policy.rules.find((rule: PolicyRule) => rule.id === matchedRuleId) : undefined;
-}
-
 function hostsFromField(field: ArgumentField): string[] {
-  if (field.role === "hostname") {
-    return [canonicalHost(field.text)].filter(Boolean);
-  }
-  if (field.role !== "url") {
-    return [];
-  }
-  const parsed = parseUrlWithOptionalWwwScheme(field.text);
-  return parsed ? [canonicalHost(parsed.hostname)].filter(Boolean) : [];
+  const host = field.role === "hostname" ? field.text
+    : field.role === "url" ? (parseUrlWithOptionalWwwScheme(field.text) ?? URL.parse(field.text))?.hostname
+    : undefined;
+  const canonical = host && canonicalHost(host);
+  return canonical ? [canonical] : [];
 }
 
-const ANSI_ESCAPE_RE = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
-const CONTROL_AND_BIDI_RE = /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/gu;
 const PAYMENT_TOOL_NAME_RE = /\b(?:pay|payment|transfer|wire|send\s+money|deposit|withdraw|refund|remit|invoice|bill|transaction)\b/iu;
-const PAYMENT_ARG_KEY_RE = /payee|iban|beneficiary|recipient_account|from_account|to_account|routing|currency/iu;
-const AMOUNT_KEY_RE = /^(?:amount|(?:payment|transfer|total)_amount)$/iu;
+const PAYMENT_ARG_KEY_RE = /(?:^|\.)(?:payee|iban|beneficiary|recipient_account|from_account|to_account|routing|currency|currency_code)$/iu;
+const AMOUNT_KEY_RE = /^(?:(?:payment|transfer|total)[_-]?)?(?:amount|value|total|sum|quantity)$/iu;
+const NUMERIC_AMOUNT_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/iu;
+const APPROVAL_REASON_MAX_LENGTH = 4000;
+const HIDDEN_APPROVAL_CHARACTER_RE = /[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u2800]/u;
 
-function sanitizeApprovalDisplayValue(raw: string, maxLen = 120): string {
-  const cleaned = raw
-    .replace(ANSI_ESCAPE_RE, "")
-    .replace(HIDDEN_UNICODE, "")
-    .replace(/[\r\n\t\u2028\u2029]+/gu, " ")
-    .replace(CONTROL_AND_BIDI_RE, "")
-    .replace(/ {2,}/gu, " ")
-    .trim();
-  if (!cleaned) return "(empty)";
-  if (cleaned.length <= maxLen) return cleaned;
-  return `${cleaned.slice(0, Math.max(1, maxLen - 3)).trimEnd()}...`;
+function sanitizeApprovalDisplayValue(raw: string, maxLength = 120): string {
+  const visible = escapeApprovalText(raw);
+  const half = Math.floor(maxLength / 2);
+  return visible.length <= maxLength ? visible : visible.slice(0, half) + " ... " + visible.slice(-half) + " (truncated)";
 }
 
-function collectTaintedDestinationFieldMatches(fieldMatches: Array<{ field: ArgumentField; match: TaintMatch }>): Array<{ field: ArgumentField; match: TaintMatch }> {
-  const destMatches = fieldMatches.filter(({ field, match }) =>
-    DESTINATION_ROLES.has(field.role) && match.reason !== "temporal" && match.classes?.includes("untrusted"));
-  const directPaths = new Set(destMatches.filter(({ field }) => !field.path.includes("<")).map(({ field }) => field.path));
-  const hasUrlAt = new Set(destMatches
-    .map(({ field }) => field.path.match(/^(.*)<url:(\d+)>$/u))
-    .filter((match): match is RegExpMatchArray => Boolean(match))
-    .map((match) => `${match[1]}@${match[2]}`));
-  return destMatches.filter(({ field }) => {
-    if (!field.path.includes("<")) return true;
-    const base = field.path.split("<")[0] ?? "";
-    if (directPaths.has(base)) return false;
-    const hostMatch = field.path.match(/^(.*)<host:(\d+)>$/u);
-    if (hostMatch && hasUrlAt.has(`${hostMatch[1]}@${hostMatch[2]}`)) return false;
-    return true;
+function approvalUrlHost(raw: string): string | undefined {
+  const url = parseUrlWithOptionalWwwScheme(raw);
+  if (!url) return undefined;
+  const authority = raw.trim().replace(/^https?:\/\//iu, "").split(/[/?#\\]/u, 1)[0] ?? "";
+  const rawHost = authority.slice(authority.lastIndexOf("@") + 1).replace(/:\d*$/u, "");
+  const flags = [
+    url.hostname !== rawHost ? "differs from the raw host spelling" : undefined,
+    authority.includes("@") || url.username || url.password ? "URL contains userinfo" : undefined
+  ].filter(Boolean);
+  return "Host " + url.hostname + (flags.length ? " (" + flags.join(", ") + ")" : "");
+}
+
+function paymentAmountDetails(args: unknown, path = "$"): string[] {
+  if (Array.isArray(args)) return args.flatMap((item, index) => paymentAmountDetails(item, path + "[" + index + "]"));
+  if (args === null || typeof args !== "object") return [];
+  const values = Object.entries(args);
+  const currency = values.filter(([key, value]) => /^currency(?:[_-]?code)?$/iu.test(key) && typeof value === "string");
+  return values.flatMap(([key, value]) => {
+    const field = path + "." + key;
+    if (AMOUNT_KEY_RE.test(key) && (typeof value === "number" && Number.isFinite(value)
+      || typeof value === "string" && NUMERIC_AMOUNT_RE.test(value.trim()))) {
+      const display = sanitizeApprovalDisplayValue(field, 80) + ": " + sanitizeApprovalDisplayValue(String(value), 36);
+      const currencies = currency.map(([currencyKey, code]) => sanitizeApprovalDisplayValue(String(code), 16)
+        + " (" + sanitizeApprovalDisplayValue(path + "." + currencyKey, 80) + ")");
+      return [[display, ...currencies].join(" ")];
+    }
+    return paymentAmountDetails(value, field);
   });
-}
-
-function findPaymentAmount(args: unknown, tool: string, argumentFields: ArgumentField[]): string | undefined {
-  if (!args || typeof args !== "object") return undefined;
-  const words = tool.replace(/([a-z0-9])([A-Z])/gu, "$1 $2").replace(/[_-]+/gu, " ");
-  let isPayment = PAYMENT_TOOL_NAME_RE.test(words)
-    || argumentFields.some((field) => PAYMENT_ARG_KEY_RE.test(field.path) || field.role === "account_id");
-  let rawAmount: string | undefined;
-  let currency: string | undefined;
-  const seen = new Set<unknown>();
-  const queue: Array<{ value: unknown; depth: number }> = [{ value: args, depth: 0 }];
-  while (queue.length > 0) {
-    const current = queue.shift()!;
-    if (!current.value || typeof current.value !== "object" || seen.has(current.value) || current.depth > 3) continue;
-    seen.add(current.value);
-    if (Array.isArray(current.value)) {
-      for (const item of current.value.slice(0, 20)) queue.push({ value: item, depth: current.depth + 1 });
-      continue;
-    }
-    for (const [key, val] of Object.entries(current.value as Record<string, unknown>).slice(0, 50)) {
-      if (PAYMENT_ARG_KEY_RE.test(key)) isPayment = true;
-      if (rawAmount === undefined && AMOUNT_KEY_RE.test(key)) {
-        if (typeof val === "number" && Number.isFinite(val)) rawAmount = String(val);
-        else if (typeof val === "string" && val.trim()) rawAmount = val;
-      } else if (currency === undefined && key.toLowerCase() === "currency" && typeof val === "string" && val.trim()) {
-        currency = val;
-      } else if (val && typeof val === "object") {
-        queue.push({ value: val, depth: current.depth + 1 });
-      }
-    }
-  }
-  if (!isPayment || rawAmount === undefined) return undefined;
-  const safeAmount = sanitizeApprovalDisplayValue(rawAmount, 36);
-  if (currency) {
-    const safeCurrency = sanitizeApprovalDisplayValue(currency, 16);
-    if (safeCurrency !== "(empty)" && !safeAmount.toLowerCase().includes(safeCurrency.toLowerCase())) {
-      return sanitizeApprovalDisplayValue(`${safeAmount} ${safeCurrency}`, 44);
-    }
-  }
-  return safeAmount;
 }
 
 function formatTaintedDestinationApprovalReason(input: {
@@ -2397,40 +2363,41 @@ function formatTaintedDestinationApprovalReason(input: {
   args: unknown;
   argumentFields: ArgumentField[];
   fieldMatches: Array<{ field: ArgumentField; match: TaintMatch }>;
-  allTaintMatches: TaintMatch[];
   taintStore: TaintStore;
-}): string {
-  const safeTool = sanitizeApprovalDisplayValue(input.tool, 64);
-  const selected = collectTaintedDestinationFieldMatches(input.fieldMatches);
-  const uniqueValues = dedupePreservingOrder(selected.map(({ field }) => sanitizeApprovalDisplayValue(field.text, 120)));
-  const shownValues = uniqueValues.slice(0, 3);
-  const rawValueText = shownValues.length > 0
-    ? `${shownValues.join(", ")}${uniqueValues.length > 3 ? ` (+${uniqueValues.length - 3} more)` : ""}`
-    : "(destination)";
-  const valueText = sanitizeApprovalDisplayValue(rawValueText, 240);
-  const amountText = findPaymentAmount(input.args, input.tool, input.argumentFields);
-  const sourceMatches = selected.length > 0
-    ? selected.map(({ match }) => match)
-    : input.allTaintMatches.filter((match) => match.reason !== "temporal" && match.classes?.includes("untrusted"));
-  const uniqueSources = dedupePreservingOrder(sourceMatches.flatMap((match) => {
+}): string | undefined {
+  const tainted = input.fieldMatches.filter(({ match }) => match.reason !== "temporal");
+  const fields = new Map<ArgumentField, Set<string>>();
+  for (const { field } of tainted) {
+    const source = field.sourceField ?? field;
+    if (!fields.has(source)) fields.set(source, new Set());
+  }
+  for (const field of input.argumentFields) {
+    if (field.role === "url") fields.get(field.sourceField ?? field)?.add(field.text);
+  }
+  const words = input.tool.replace(/([a-z0-9])([A-Z])/gu, "$1 $2").replace(/[_-]+/gu, " ");
+  const isPayment = PAYMENT_TOOL_NAME_RE.test(words)
+    || input.argumentFields.some((field) => PAYMENT_ARG_KEY_RE.test(field.path) || field.role === "account_id");
+  const amounts = isPayment ? paymentAmountDetails(input.args) : [];
+  const tool = sanitizeApprovalDisplayValue(input.tool, 64);
+  const parts = ["Warning: A destination value came from untrusted content and was not typed by the user", "Tool " + tool];
+  for (const [field, urls] of fields) {
+    const hosts = dedupePreservingOrder([...urls].map(approvalUrlHost).filter((host): host is string => Boolean(host)));
+    const display = sanitizeApprovalDisplayValue(field.text).replaceAll('"', '\\"');
+    parts.push([...hosts, sanitizeApprovalDisplayValue(field.path, 80) + ' = "' + display + '"'
+      + (HIDDEN_APPROVAL_CHARACTER_RE.test(field.text) ? " (contains hidden characters)" : "")].join(". "));
+  }
+  if (isPayment) parts.push(amounts.length ? "Amounts " + amounts.join(", ") : "amount: not identified");
+  const sources = dedupePreservingOrder(tainted.flatMap(({ match }) => {
     const record = input.taintStore.get(match.taintId);
     if (!record) return [];
-    const safeSourceTool = sanitizeApprovalDisplayValue(record.sourceTool, 64);
-    const safeSourceServer = sanitizeApprovalDisplayValue(record.sourceServer, 48);
-    return [record.sourceServer === "native-tools" || !record.sourceServer || safeSourceServer === safeSourceTool
-      ? `read from ${safeSourceTool} output`
-      : `read from ${safeSourceTool} output (${safeSourceServer})`];
+    const sourceTool = sanitizeApprovalDisplayValue(record.sourceTool, 64);
+    const server = sanitizeApprovalDisplayValue(record.sourceServer, 48);
+    return ["read from " + sourceTool + " output"
+      + (record.sourceServer && record.sourceServer !== "native-tools" && server !== sourceTool ? " (" + server + ")" : "")];
   }));
-  const shownSources = uniqueSources.slice(0, 2);
-  const sourceText = shownSources.length > 0
-    ? sanitizeApprovalDisplayValue(`${shownSources.join(", ")}${uniqueSources.length > 2 ? ` (+${uniqueSources.length - 2} more)` : ""}`, 160)
-    : "read from untrusted tool output";
-  const parts = [
-    `Tool ${safeTool} uses destination ${valueText}`,
-    amountText ? `amount ${amountText}` : undefined,
-    sourceText
-  ].filter(Boolean);
-  return `${parts.join("; ")}. Warning: this value came from untrusted content and was not typed by the user.`;
+  parts.push(sources.length ? sources.slice(0, 2).join(", ") : "read from untrusted tool output");
+  const reason = parts.join(". ");
+  return reason.length <= APPROVAL_REASON_MAX_LENGTH ? reason : undefined;
 }
 
 function maskSensitiveValueForMetadata(value: string): string {

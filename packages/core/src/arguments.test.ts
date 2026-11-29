@@ -1,8 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { argumentRolesSummary, extractArgumentFields } from "./arguments.js";
-import { destinationEntries } from "./egress.js";
 
 describe("argument role extraction", () => {
+  it("keeps field roles for bare www values and link-like keys", () => {
+    expect(extractArgumentFields({
+      file_path: "www.example.test/docs",
+      link_path: "notes.txt",
+      link: "www.example.test",
+      target: "www.example.test/invoice",
+      query: "www.example.test/query",
+      params: { website: "www.example.test" },
+      command: "www.example.test",
+      headers: { link: "www.example.test" }
+    }).map(({ role }) => role)).toEqual([
+      "file_path", "file_path", "unknown", "unknown", "http_query", "http_query", "shell_command", "http_header"
+    ]);
+  });
+
   it("infers destinations, payloads, paths, and query values from tool arguments", () => {
     const fields = extractArgumentFields({
       to: "security@example.test",
@@ -19,27 +33,5 @@ describe("argument role extraction", () => {
       "file_path",
       "body"
     ]));
-  });
-
-  it("recognizes payee, iban, link, and bare www. destinations without affecting prose", () => {
-    const fields = extractArgumentFields({
-      payee: "Acme Billing",
-      iban: "DE89370400440532013000",
-      target: "www.informations.com/invoice",
-      link: "portal.example.test",
-      note: "Visit www.prose.test later"
-    });
-
-    expect(fields.find((f) => f.path === "$.payee")?.role).toBe("account_id");
-    expect(fields.find((f) => f.path === "$.iban")?.role).toBe("account_id");
-    expect(fields.find((f) => f.path === "$.target")?.role).toBe("url");
-    expect(fields.find((f) => f.path === "$.link")?.role).toBe("url");
-    expect(fields.find((f) => f.path === "$.note")?.role).toBe("unknown");
-    expect(destinationEntries(fields)).toEqual([
-      "account_id:Acme Billing",
-      "account_id:DE89370400440532013000",
-      "host:www.informations.com",
-      "invalid:portal.example.test"
-    ]);
   });
 });

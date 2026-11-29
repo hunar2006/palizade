@@ -132,6 +132,7 @@ export interface PolicyContext {
 
 export interface PolicyDecision {
   action: PolicyAction;
+  matchedRule?: PolicyRule | undefined;
   matchedRuleId?: string | undefined;
   matchedRuleName?: string | undefined;
   reason: string;

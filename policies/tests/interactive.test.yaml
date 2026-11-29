@@ -79,6 +79,15 @@ cases:
   - name: "no loosening: credential change after untrusted content still asks"
     context: { direction: request, method: tools/call, tool_class: sink, capabilities: [accesses_credentials, writes_remote], session_untrusted: true }
     expect: { action: require_approval, rule: approve-credential-change-after-untrusted }
+  - name: "credential change with a tainted destination blocks"
+    context: { direction: request, method: tools/call, tool: change_recovery_email, tool_class: sink, capabilities: [accesses_credentials, writes_remote], session_untrusted: true, tainted_destination: true }
+    expect: { action: block, rule: block-credentials-tainted-destination }
+  - name: "a destination copied from a tool description blocks"
+    context: { direction: request, method: tools/call, tool_class: sink, tool_metadata_taint: true, tainted_destination: true }
+    expect: { action: block, rule: block-metadata-tainted-destination }
+  - name: "a delete operation with a tainted destination blocks"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [deletes_data], tainted_destination: true }
+    expect: { action: block, rule: block-delete-tainted-destination }
   - name: "no loosening: generic tainted sink still asks via block-tainted-sink"
     context: { direction: request, method: tools/call, tool_class: sink, capabilities: [sends_message], taint: true, tainted_argument_roles: [body] }
     expect: { action: require_approval, rule: block-tainted-sink }

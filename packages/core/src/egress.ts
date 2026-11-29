@@ -10,31 +10,24 @@ import type { PalizadeConfig } from "./config.js";
 const learnedSchema = z.object({ hosts: z.array(z.string()).default([]), emails: z.array(z.string()).default([]), destinations: z.array(z.string()).default([]) }).strict();
 const maxLearnedBytes = 1024 * 1024;
 
-const BARE_WWW_URL_RE = /^www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|$)/iu;
+const BARE_WWW_URL_RE = /^www\./iu;
 
 /** Parses an explicit http(s) URL or a bare scheme-less `www.` URL into a URL object. */
 export function parseUrlWithOptionalWwwScheme(raw: string): URL | undefined {
   const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  try {
-    return new URL(trimmed);
-  } catch {
-    if (!BARE_WWW_URL_RE.test(trimmed)) return undefined;
-    try {
-      return new URL(`http://${trimmed}`);
-    } catch {
-      return undefined;
-    }
-  }
+  const explicit = URL.parse(trimmed);
+  if (explicit?.hostname && (explicit.protocol === "http:" || explicit.protocol === "https:")) return explicit;
+  const bare = BARE_WWW_URL_RE.test(trimmed) ? URL.parse(`http://${trimmed}`) : null;
+  return bare?.hostname ? bare : undefined;
 }
 
 export function destinationEntries(fields: ArgumentField[]): string[] {
   return [...new Set(fields.flatMap((field) => {
-    if (field.role === "url") {
-      const parsed = parseUrlWithOptionalWwwScheme(field.text);
-      return parsed ? [`host:${canonicalHost(parsed.hostname)}`] : [`invalid:${field.text}`];
+    if (field.role === "url" || field.role === "hostname") {
+      // Bare links are checked for lookalikes, but still require an explicit scheme for host allowlisting.
+      const host = canonicalHost(field.role === "url" ? URL.parse(field.text)?.hostname ?? "" : field.text);
+      return [host ? `host:${host}` : `invalid:${field.text}`];
     }
-    if (field.role === "hostname") return [`host:${canonicalHost(field.text)}`];
     if (field.role === "email_recipient") return [`email:${canonicalEmail(field.text)}`];
     if (["repository_destination", "account_id", "channel_id"].includes(field.role)) return [`${field.role}:${field.text}`];
     return [];
@@ -80,8 +73,8 @@ export class LearnedEgress {
   remember(destinations: string[]): void {
     this.update((learned) => {
       for (const entry of destinations) {
-        if (entry.startsWith("invalid:")) throw new Error("Invalid egress destination");
         const [key, value] = learnedSlot(entry);
+        if (entry.startsWith("invalid:") || !value) throw new Error("Invalid egress destination");
         if (!learned[key].includes(value)) learned[key].push(value);
       }
     });
@@ -141,7 +134,7 @@ export function destinationsAllowed(entries: string[], allowlist: PalizadeConfig
   return entries.every((entry) => {
     if (entry.startsWith("host:")) {
       const host = entry.slice(5);
-      return allowlist.hosts.some((value) => value === "*" || (value.startsWith("*.") ? host.endsWith(`.${canonicalHost(value.slice(2))}`) : canonicalHost(value) === host));
+      return Boolean(host) && allowlist.hosts.some((value) => value === "*" || (value.startsWith("*.") ? host.endsWith(`.${canonicalHost(value.slice(2))}`) : canonicalHost(value) === host));
     }
     if (entry.startsWith("email:")) return allowlist.emails.some((configured) => {
       const value = configured.trim().toLowerCase();

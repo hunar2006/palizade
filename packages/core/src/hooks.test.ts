@@ -753,9 +753,9 @@ describe("evaluateHookEvent (Codex)", () => {
         } else {
           expect(wwwResult.output).toMatchObject({ decision: "deny" });
         }
-        expect(wwwResult.reason).toContain("www.informations.com");
         expect(wwwResult.reason).toContain("untrusted content and was not typed by the user");
         if (expectedDecision === "ask") {
+          expect(wwwResult.reason).toContain("www.informations.com");
           expect(wwwResult.reason).toContain("read from");
         } else {
           expect(wwwResult.reason).toContain("cannot ask");

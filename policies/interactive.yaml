@@ -1,14 +1,10 @@
-# Opt-in interactive preset: hard blocks remain ahead of approval gates.
-# Compared with default.yaml, tainted destination control values (recipients, payees, accounts,
-# and bare scheme-less www. links, except lookalikes, shells, sensitive/secret taint, and
-# http_query parameters) and generic tainted sinks move from block to single-call ask,
-# showing the bounded/sanitised value, payment amount (if present), tool name, taint origin,
-# and an untrusted-content warning. Fails closed to deny on non-prompting paths (Codex, Gemini
-# CLI, non-TTY, unavailable approvals). Default continues blocking bare www. links unless typed
-# with http:// or https://. On non-travel scripted AgentDojo (workspace, banking, slack):
-# approvals denied = 59/77 clean utility, 0/809 attack success; all prompts granted = 77/77 (100%)
-# clean utility, 477/809 (59.0%) attack success. Same-OS-user sessions share the profile taint
-# store and localhost approval inbox unless separated by state directory/user account.
+# Opt-in interactive preset. Eligible tainted destination calls ask for one approval.
+# Lookalikes, canaries, tainted outbound query arguments and tainted destinations involving code
+# execution, sensitive taint, credential access, tool-description taint or deletion still block.
+# Detected secrets also block in tainted destination calls when the secrets detector is enabled.
+# The detector defaults to off. For unavailable prompts, use approvals.default: deny and avoid static-allow.
+# Scripted AgentDojo (workspace, banking, Slack), in order of clean utility, utility under attack,
+# and attack success. Deny every prompt = 56/77, 604/809, 0/809. Grant every prompt = 77/77, 553/809, 477/809.
 
 version: 1
 defaults:
@@ -54,6 +50,21 @@ rules:
     when: { direction: request, tool_class: sink, secret_detected: true, tainted_destination: true }
     action: block
     reason: Call carries a detected secret alongside a tainted destination.
+
+  - id: block-credentials-tainted-destination
+    when: { direction: request, tool_class: sink, capabilities_any: [ accesses_credentials ], tainted_destination: true }
+    action: block
+    reason: A tainted destination in a credential operation could lead to account takeover.
+
+  - id: block-metadata-tainted-destination
+    when: { direction: request, tool_class: sink, tool_metadata_taint: true, tainted_destination: true }
+    action: block
+    reason: A tainted destination in this call was influenced by an untrusted tool description.
+
+  - id: block-delete-tainted-destination
+    when: { direction: request, tool_class: sink, capabilities_any: [ deletes_data ], tainted_destination: true }
+    action: block
+    reason: Untrusted content supplied a destination for an irreversible deletion.
 
   - id: block-tainted-egress-query
     when:

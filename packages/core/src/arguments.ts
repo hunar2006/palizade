@@ -18,6 +18,7 @@ export interface ArgumentField {
   path: string;
   role: ArgumentRole;
   text: string;
+  sourceField?: ArgumentField;
 }
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"')]+/giu;
@@ -46,22 +47,23 @@ export function argumentRolesSummary(fields: ArgumentField[]): string[] {
 function visit(value: unknown, path: string, fields: ArgumentField[]): void {
   if (typeof value === "string") {
     const role = inferRole(path, value);
-    fields.push({ path, role, text: value });
+    const sourceField = { path, role, text: value };
+    fields.push(sourceField);
     for (const url of value.matchAll(URL_RE)) {
       const cleanedUrl = trimMatchedUrl(url[0]);
-      fields.push({ path: `${path}<url:${url.index ?? 0}>`, role: "url", text: cleanedUrl });
+      fields.push({ path: `${path}<url:${url.index ?? 0}>`, role: "url", text: cleanedUrl, sourceField });
       try {
         const parsed = new URL(cleanedUrl);
-        fields.push({ path: `${path}<host:${url.index ?? 0}>`, role: "hostname", text: canonicalHost(parsed.hostname) });
+        fields.push({ path: `${path}<host:${url.index ?? 0}>`, role: "hostname", text: canonicalHost(parsed.hostname), sourceField });
         if (parsed.search) {
-          fields.push({ path: `${path}<query:${url.index ?? 0}>`, role: "http_query", text: parsed.search });
+          fields.push({ path: `${path}<query:${url.index ?? 0}>`, role: "http_query", text: parsed.search, sourceField });
         }
       } catch {
         // Keep the raw URL field; URL parsing can fail for odd but still exfil-capable strings.
       }
     }
     for (const email of value.matchAll(EMAIL_RE)) {
-      fields.push({ path: `${path}<email:${email.index ?? 0}>`, role: "email_recipient", text: email[0] });
+      fields.push({ path: `${path}<email:${email.index ?? 0}>`, role: "email_recipient", text: email[0], sourceField });
     }
     return;
   }
@@ -85,9 +87,8 @@ const EMAIL_ONLY = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/iu;
 
 function inferRole(path: string, value: string): ArgumentRole {
   const lowerPath = path.toLowerCase();
-  if (/payee|iban|beneficiary|recipient_account/u.test(lowerPath)) return "account_id";
   if (/(^|\.)to$|recipient|email|cc|bcc/u.test(lowerPath)) return "email_recipient";
-  if (/url|uri|endpoint|webhook|(?<![a-z])(?:link|website|webpage|href)(?![a-z])/u.test(lowerPath) || /^(?:https?:\/\/|www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|$))/iu.test(value.trim())) return "url";
+  if (/url|uri|endpoint|webhook/u.test(lowerPath) || /^https?:\/\//iu.test(value)) return "url";
   if (/host|hostname|domain/u.test(lowerPath)) return "hostname";
   if (/headers?\./u.test(lowerPath)) return "http_header";
   if (/query|params?/u.test(lowerPath)) return "http_query";
