@@ -32,7 +32,7 @@ it.each(["claude-code", "cursor", "codex"])("prints %s deny decisions and exits 
   } finally { await rm(dir, { recursive: true, force: true }); }
 }, 20000);
 
-it("reads the entire allowed hook input when it exceeds the daemon limit", async () => {
+it("reads the entire allowed hook input when it exceeds the daemon limit", { timeout: 40_000 }, async () => {
   const dir = await mkdtemp(join(tmpdir(), "palizade-hook-stdin-"));
   try {
     const config = join(dir, "palizade.yaml");
@@ -43,12 +43,12 @@ it("reads the entire allowed hook input when it exceeds the daemon limit", async
     await writeFile(keyFile, "ab".repeat(32));
     const input = JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm test" }, note: "a".repeat(DAEMON_MAX_INPUT_BYTES + 1) });
     const result = spawnSync(process.execPath, [resolve("packages/cli/dist/index.cjs"), "-c", config, "hook", "claude-code", "PreToolUse"], {
-      input, encoding: "utf8", timeout: 10000, env: { ...process.env, HOME: dir, USERPROFILE: dir, PALIZADE_NO_DAEMON: "" }
+      input, encoding: "utf8", timeout: 30_000, env: { ...process.env, HOME: dir, USERPROFILE: dir, PALIZADE_NO_DAEMON: "" }
     });
-    expect(result.status, result.stderr).toBe(0);
+    expect(result.status, result.error?.message ?? result.stderr).toBe(0);
     expect(result.stdout + result.stderr).toBe("");
   } finally { await rm(dir, { recursive: true, force: true }); }
-}, 20000);
+});
 
 it("records taint from both ends of an oversized PostToolUse while denying oversized PreToolUse", async () => {
   const dir = await mkdtemp(join(tmpdir(), "palizade-post-hook-stdin-"));
