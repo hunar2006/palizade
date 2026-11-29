@@ -4,6 +4,8 @@
 # Lookalikes, ambiguous URL authorities, canaries and outbound query text that matches taint block.
 # Tainted destinations also block after a sensitive read or alongside sensitive taint, code execution,
 # credential access, unknown account-security capabilities, tool-description taint or deletion.
+# A read is sensitive only if its server, tool or path is marked sensitive or a detector fires.
+# Private data from unmarked tools (inbox, transactions, calendar) can leave through an approved prompt.
 # Detected secrets require enabling the secrets detector, which is off by default.
 # Unavailable prompts deny. Cursor, Codex and Gemini hooks deny and quarantine these calls.
 # Claude Code quarantines at prompt handoff, even if approved, for up to 20 calls or 30 minutes.

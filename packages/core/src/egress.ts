@@ -21,8 +21,8 @@ export function inspectApprovalUrl(raw: string): { ambiguous: boolean; host?: st
   if (ambiguous) return { ambiguous };
 
   const url = normalized.trim();
-  const parsed = URL.parse(/^www\./iu.test(url) ? `http://${url}` : url);
-  if (!parsed?.hostname) return { ambiguous };
+  const parsed = URL.parse(/^[a-z][a-z\d+.-]*:\/\//iu.test(url) ? url : `http://${url.replace(/^\/\//u, "")}`);
+  if (!parsed?.hostname) return { ambiguous: true };
   if (!authority || parsed.username || parsed.password) return { ambiguous: true };
   return { ambiguous, host: parsed.hostname, spellingChanged: parsed.hostname !== rawAuthority.replace(/:\d*$/u, "") };
 }

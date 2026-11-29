@@ -1798,6 +1798,31 @@ rules:
     }
   });
 
+  it.each([
+    ["exаmple.test/login", "block-lookalike-destination"],
+    ["exаmple.test", "block-lookalike-destination"],
+    ["//exаmple.test/", "block-lookalike-destination"],
+    ["http://example.test%40evil.test/", "ambiguous authority"],
+    ["http://evil.test%09.example.test/", "ambiguous authority"]
+  ])("blocks scheme-less lookalikes and unparseable urls before prompting (%s)", async (url, expected) => {
+    const approvals = new RecordingApprovalProvider({ approved: true, reason: "would approve" });
+    const { engine, cleanup } = await makeEngine(await loadPolicyFile("policies/interactive.yaml"), {
+      approvals,
+      configure: (config) => {
+        config.egress.allowlist.hosts = ["example.test"];
+      }
+    });
+    try {
+      await engine.recordToolResult(1, "read_web", { content: [{ type: "text", text: url }] }, {});
+      const result = await engine.handleClientMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "send_email", arguments: { url } } });
+      expect(result.toServer).toEqual([]);
+      expect(toolErrorText(result.toClient[0])).toContain(expected);
+      expect(approvals.requests).toEqual([]);
+    } finally {
+      await cleanup();
+    }
+  });
+
   it.each(["https://paypal.com\\@evil.test/", "www.paypal.com\\@evil.test/x", "https://paypal.com@evil.test/x", "https://pay\tpal.com/x"])("blocks ambiguous authorities before prompting (%s)", async (url) => {
     const approvals = new RecordingApprovalProvider({ approved: true, reason: "would approve" });
     const { engine, cleanup } = await makeEngine(await loadPolicyFile("policies/interactive.yaml"), { approvals });
