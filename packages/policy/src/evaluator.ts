@@ -7,6 +7,7 @@ export function evaluatePolicy(policy: PolicyDocument, ctx: PolicyContext): Poli
       if (matchesRule(rule, ctx)) {
         return {
           action: rule.action,
+          matchedRule: rule,
           matchedRuleId: rule.id,
           matchedRuleName: rule.name,
           reason: rule.reason ?? `matched policy rule ${rule.id}`

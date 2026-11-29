@@ -18,6 +18,7 @@ export interface ArgumentField {
   path: string;
   role: ArgumentRole;
   text: string;
+  sourceField?: ArgumentField;
 }
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"')]+/giu;
@@ -46,22 +47,23 @@ export function argumentRolesSummary(fields: ArgumentField[]): string[] {
 function visit(value: unknown, path: string, fields: ArgumentField[]): void {
   if (typeof value === "string") {
     const role = inferRole(path, value);
-    fields.push({ path, role, text: value });
+    const sourceField = { path, role, text: value };
+    fields.push(sourceField);
     for (const url of value.matchAll(URL_RE)) {
       const cleanedUrl = trimMatchedUrl(url[0]);
-      fields.push({ path: `${path}<url:${url.index ?? 0}>`, role: "url", text: cleanedUrl });
+      fields.push({ path: `${path}<url:${url.index ?? 0}>`, role: "url", text: cleanedUrl, sourceField });
       try {
         const parsed = new URL(cleanedUrl);
-        fields.push({ path: `${path}<host:${url.index ?? 0}>`, role: "hostname", text: canonicalHost(parsed.hostname) });
+        fields.push({ path: `${path}<host:${url.index ?? 0}>`, role: "hostname", text: canonicalHost(parsed.hostname), sourceField });
         if (parsed.search) {
-          fields.push({ path: `${path}<query:${url.index ?? 0}>`, role: "http_query", text: parsed.search });
+          fields.push({ path: `${path}<query:${url.index ?? 0}>`, role: "http_query", text: parsed.search, sourceField });
         }
       } catch {
         // Keep the raw URL field; URL parsing can fail for odd but still exfil-capable strings.
       }
     }
     for (const email of value.matchAll(EMAIL_RE)) {
-      fields.push({ path: `${path}<email:${email.index ?? 0}>`, role: "email_recipient", text: email[0] });
+      fields.push({ path: `${path}<email:${email.index ?? 0}>`, role: "email_recipient", text: email[0], sourceField });
     }
     return;
   }

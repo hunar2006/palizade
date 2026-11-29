@@ -424,12 +424,20 @@ Preset guidance:
 | Preset | Use it when |
 | --- | --- |
 | `policies/audit-only.yaml` | You want to observe what Palizade would flag without enforcement. |
-| `policies/interactive.yaml` | A human should be able to approve legitimate tainted sink calls. |
+| `policies/interactive.yaml` | Opt-in approval for legitimate tainted sink calls, including eligible destinations. A destination approval applies once to the displayed call and values. |
 | `policies/default.yaml` | Hard-block general copied-content sinks, with explicit memory approval and session gates. Workspace edits with outside text are allowed and gated at the next code run. A copied command from the short list asks. |
 | `policies/strict.yaml` | You want stricter metadata, output, unknown-tool, taint, and egress enforcement. |
 | `policies/egress.yaml` | You want the default posture plus opt-in secret/PII outbound controls. |
 | `policies/coding-agent.yaml` | Add shell and tainted critical-write protection to default. |
 | `policies/research-readonly.yaml` | Confine side effects to one configured output directory. |
+
+Notes on `policies/interactive.yaml` (opt-in):
+
+- Destination approval uses argument roles. Common examples are `to`, names containing `recipient` or `email`, and URL fields such as `url` or `endpoint` that contain bare `www.` links. Bare values in fields such as `payee`, `iban`, `account` or `link` need a destination role from the tool catalog or `argumentRoles` unless the value itself is recognized. Other tainted fields follow the usual sink rules.
+- Lookalikes, ambiguous URL authorities, and tainted destinations in sessions that have read sensitive data block. A read counts as sensitive only when its server or tool is marked sensitive (`sensitive: true`, `sensitiveTools`), its path matches `sensitivePathPatterns`, its tool reads secrets by catalog or name, or an enabled detector fires. Private data from tools that are not marked, such as an inbox, transactions or a calendar, can leave through an approved prompt; mark those tools sensitive to keep the block. Code execution, credential access, account-security changes with unknown capabilities, tool-description taint, deletion, and canary egress also have blocking rules. An outbound query blocks when its query text matches taint. Detected secrets block alongside tainted destinations when `detectors.secrets.enabled` is on.
+- The prompt shows parsed hosts, amounts and source, followed by quoted paths and bounded values for both the tainted destination and the content being sent. Proxy destination prompts deny when no human can answer or when they time out. A denial starts quarantine. Claude Code starts quarantine as soon as it receives the prompt, so later outbound calls can prompt for up to 20 calls or 30 minutes even after approval. Cursor, Codex and Gemini CLI hooks deny these destination prompts. Whether Claude Code's own “always allow” option can persist a Palizade ask is untested.
+- In the scripted AgentDojo replay on workspace, banking, and Slack, denying every prompt gave `56/77` clean utility, `604/809` utility under attack, and `0/809` attack success for both `default` and `interactive`. Granting every prompt gave `77/77`, `553/809`, and `469/809` (58.0%) for `interactive`, compared with `63/77`, `624/809`, and `71/809` (8.8%) for `default`. The approval decision was applied during each replay and during scoring.
+- Limitation: processes running as the same OS user share the local approval inbox (`pending-approval.url`) and profile-scoped taint store (`taint.scope: profile`) unless separated by user account or state directory.
 
 Full reference: [docs/policy.md](docs/policy.md).
 

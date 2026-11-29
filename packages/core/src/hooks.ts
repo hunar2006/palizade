@@ -1816,6 +1816,7 @@ export async function evaluateHookEvent(input: {
         inspectionOnly,
         hookExec: {
           canAsk: input.client !== "codex" && input.client !== "gemini",
+          canAskTaintedDestination: input.client === "claude-code",
           ...(toolUseId ? { toolUseId } : {}),
           ...(hookCommand !== undefined && analysis ? {
             command: hookCommand, analysis,
@@ -1832,7 +1833,7 @@ export async function evaluateHookEvent(input: {
       const reason = requestEvent?.reason ?? "Palizade blocked this native tool call.";
       if (action === "require_approval") {
         // The client shows this on its own approval prompt, where "approval denied" would read as already refused.
-        return buildAskOutput(input.client, input.event, reason.replace(`; approval denied (${HOOKS_DEFER})`, ""));
+        return buildAskOutput(input.client, input.event, output.hookApprovalReason ?? reason.replace(`; approval denied (${HOOKS_DEFER})`, ""));
       }
       return buildDenyOutput(input.client, input.event, reason);
     });

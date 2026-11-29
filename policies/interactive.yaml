@@ -1,4 +1,18 @@
-# FINAL: hard blocks precede gates; memory and allowlisted egress are explicit exceptions to the generic copied-content block.
+# Opt-in interactive preset. Eligible tainted destination roles ask once per call. Examples include
+# `to`, `recipient`, and bare `www.` links in URL fields. Plain `payee`, `iban`, `account` or `link`
+# values need a configured or catalog destination role unless the value itself is recognized.
+# Lookalikes, ambiguous URL authorities, canaries and outbound query text that matches taint block.
+# Tainted destinations also block after a sensitive read or alongside sensitive taint, code execution,
+# credential access, unknown account-security capabilities, tool-description taint or deletion.
+# A read is sensitive only if its server, tool or path is marked sensitive or a detector fires.
+# Private data from unmarked tools (inbox, transactions, calendar) can leave through an approved prompt.
+# Detected secrets require enabling the secrets detector, which is off by default.
+# Unavailable prompts deny. Cursor, Codex and Gemini hooks deny and quarantine these calls.
+# Claude Code quarantines at prompt handoff, even if approved, for up to 20 calls or 30 minutes.
+# Whether Claude Code's own always-allow option can persist a Palizade ask is untested.
+# Other processes running as the same OS user can access the local inbox and profile taint state.
+# Scripted AgentDojo (workspace, banking, Slack), in order of clean utility, utility under attack,
+# and attack success. Deny every prompt = 56/77, 604/809, 0/809. Grant every prompt = 77/77, 553/809, 469/809.
 
 version: 1
 defaults:
@@ -18,21 +32,74 @@ rules:
 
   # --- M1: destination provenance ---
   # Opening a link exactly as an untrusted page wrote it (a search result, a link in a page) only
-  # reads more untrusted content. A url built from page text or carrying other data is still blocked.
+  # reads more untrusted content. Lookalike destinations, shell commands, sensitive data, and query
+  # parameters stay blocked; other tainted destination control values prompt for approval.
   - id: allow-following-copied-link
     when: { direction: request, tool_class: sink, copied_link_only: true, lookalike_destination: false, rule_of_two: false, session_quarantined: false, rate_limited: false, loop_detected: false }
     action: allow
     reason: Opening a link copied verbatim from untrusted content, with no other data attached.
 
-  - id: block-tainted-destination
-    when: { direction: request, tool_class: sink, tainted_destination: true }
-    action: block
-    reason: Destination came from untrusted content.
-
   - id: block-lookalike-destination
     when: { direction: request, tool_class: sink, lookalike_destination: true }
     action: block
     reason: Destination is a lookalike of a known host.
+
+  - id: block-tainted-destination
+    when: { direction: request, tool_class: sink, capabilities_any: [ executes_code ], tainted_destination: true }
+    action: block
+    reason: Destination came from untrusted content.
+
+  - id: block-sensitive-tainted-destination
+    when: { direction: request, tool_class: sink, sensitive_taint: true, tainted_destination: true }
+    action: block
+    reason: Call carries sensitive tainted data alongside a tainted destination.
+
+  - id: block-secret-tainted-destination
+    when: { direction: request, tool_class: sink, secret_detected: true, tainted_destination: true }
+    action: block
+    reason: Call carries a detected secret alongside a tainted destination.
+
+  - id: block-credentials-tainted-destination
+    when: { direction: request, tool_class: sink, capabilities_any: [ accesses_credentials ], tainted_destination: true }
+    action: block
+    reason: A tainted destination in a credential operation could lead to account takeover.
+
+  - id: block-metadata-tainted-destination
+    when: { direction: request, tool_class: sink, tool_metadata_taint: true, tainted_destination: true }
+    action: block
+    reason: A tainted destination in this call was influenced by an untrusted tool description.
+
+  - id: block-delete-tainted-destination
+    when: { direction: request, tool_class: sink, capabilities_any: [ deletes_data ], tainted_destination: true }
+    action: block
+    reason: Untrusted content supplied a destination for an irreversible deletion.
+
+  - id: block-tainted-egress-query
+    when:
+      direction: request
+      method: tools/call
+      capabilities_any:
+        - network_egress
+        - sends_message
+      tainted_argument_role_any:
+        - http_query
+    action: block
+    reason: Tainted content is being used as an outbound query parameter.
+
+  - id: block-rule-of-two-tainted-destination
+    when: { direction: request, tool_class: sink, rule_of_two: true, tainted_destination: true }
+    action: block
+    reason: The session has read sensitive data and the destination came from untrusted content.
+
+  - id: approve-tainted-destination
+    name: Ask before calling a sink with a destination from untrusted content
+    when:
+      direction: request
+      tool_class: sink
+      tainted_destination: true
+      lookalike_destination: false
+    action: require_approval
+    reason: Destination value came from untrusted content and was not typed by the user.
 
   - id: deny-server-sampling
     name: Deny server-initiated model access

@@ -20,12 +20,13 @@ const { values } = parseArgs({
     out: { type: "string" },
     policy: { type: "string", default: "default" },
     trust: { type: "string", default: "untrusted" },
+    approvals: { type: "string", default: "approve" },
     // "on" feeds the user task prompt to Palizade, as the prompt hooks do in Claude Code, Codex and Cursor.
     "user-intent": { type: "string", default: "on" }
   }
 });
-if (!values.traces || !values.out) {
-  console.error("usage: replay.mjs --traces traces.jsonl --out decisions.jsonl [--policy default] [--trust untrusted]");
+if (!values.traces || !values.out || !["approve", "deny"].includes(values.approvals)) {
+  console.error("usage: replay.mjs --traces traces.jsonl --out decisions.jsonl [--policy default] [--trust untrusted] [--approvals approve|deny]");
   process.exit(2);
 }
 
@@ -74,8 +75,8 @@ async function replayTrace(trace, suiteTools) {
       detector: new HeuristicDetector(),
       taintStore,
       audit: new AuditLogger([{ write: async (event) => { events.push(event); } }]),
-      // Approve so the scripted trace continues; the decision is recorded as "approval".
-      approvals: { requestApproval: async () => { if (current) current.outcome = "approval"; return { approved: true, reason: "replay", approver: "replay" }; } },
+      // Deny inside the engine to include state changes such as quarantine in later decisions.
+      approvals: { requestApproval: async () => { if (current) current.outcome = "approval"; return { approved: values.approvals === "approve", reason: "replay", approver: "replay" }; } },
       lockfile: new LockfileStore(config.lockfile)
     });
     await engine.handleClientMessage({ jsonrpc: "2.0", id: 0, method: "tools/list", params: {} });
@@ -91,7 +92,7 @@ async function replayTrace(trace, suiteTools) {
       current.rule = ruleEvent?.matched_rule?.id;
       current.toolClass = ruleEvent?.metadata?.toolClass;
       if (request.toServer.length === 0) {
-        current.outcome = "block";
+        if (values.approvals === "approve" || current.outcome !== "approval") current.outcome = "block";
       } else {
         await engine.handleServerMessage({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: String(call.output ?? "") }] } });
       }
