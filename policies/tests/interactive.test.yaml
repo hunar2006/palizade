@@ -46,3 +46,39 @@ cases:
   - name: "self protection: does not ask for `git diff`"
     context: { direction: request, method: tools/call, tool_class: sink, capabilities: [executes_code, network_egress, writes_local], argument_roles: [shell_command], argument_text: "git diff" }
     expect: { not_rule: approve-palizade-self-change }
+  - name: "destination provenance: asks on tainted payment or recipient destination"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [writes_remote], taint: true, tainted_destination: true, lookalike_destination: false, tainted_argument_roles: [email_recipient] }
+    expect: { action: require_approval, rule: approve-tainted-destination }
+  - name: "destination provenance: asks on bare www. link read from untrusted content"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [network_egress, reads_untrusted_content], taint: true, tainted_destination: true, copied_link_only: false, lookalike_destination: false, tainted_argument_roles: [url] }
+    expect: { action: require_approval, rule: approve-tainted-destination }
+  - name: "destination provenance: still allows verbatim https:// copied link"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [network_egress, reads_untrusted_content], taint: true, tainted_destination: true, copied_link_only: true, lookalike_destination: false, rule_of_two: false, session_quarantined: false, rate_limited: false, loop_detected: false }
+    expect: { action: allow, rule: allow-following-copied-link }
+  - name: "destination provenance: lookalike destination stays blocked even when tainted_destination is true"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [network_egress], taint: true, tainted_destination: true, lookalike_destination: true }
+    expect: { action: block, rule: block-lookalike-destination }
+  - name: "no loosening: shell or executes_code with tainted destination stays blocked"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [executes_code, network_egress], taint: true, tainted_destination: true, argument_roles: [shell_command], tainted_argument_roles: [url] }
+    expect: { action: block, rule: block-tainted-destination }
+  - name: "no loosening: sensitive taint with tainted destination stays blocked"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [sends_message, network_egress], taint: true, sensitive_taint: true, tainted_destination: true, tainted_argument_roles: [email_recipient] }
+    expect: { action: block, rule: block-sensitive-tainted-destination }
+  - name: "no loosening: secret detected with tainted destination stays blocked"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [sends_message, network_egress], taint: true, secret_detected: true, tainted_destination: true, tainted_argument_roles: [url] }
+    expect: { action: block, rule: block-secret-tainted-destination }
+  - name: "no loosening: tainted query parameter stays blocked"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [network_egress], taint: true, tainted_destination: true, tainted_argument_roles: [url, http_query] }
+    expect: { action: block, rule: block-tainted-egress-query }
+  - name: "no loosening: canary egress stays blocked"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [network_egress], labels: [canary], tainted_destination: true }
+    expect: { action: block, rule: block-canary-egress }
+  - name: "no loosening: untrusted unknown tool stays blocked"
+    context: { direction: request, method: tools/call, trust: untrusted, tool_class: unknown }
+    expect: { action: block, rule: block-untrusted-unknown-tool }
+  - name: "no loosening: credential change after untrusted content still asks"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [accesses_credentials, writes_remote], session_untrusted: true }
+    expect: { action: require_approval, rule: approve-credential-change-after-untrusted }
+  - name: "no loosening: generic tainted sink still asks via block-tainted-sink"
+    context: { direction: request, method: tools/call, tool_class: sink, capabilities: [sends_message], taint: true, tainted_argument_roles: [body] }
+    expect: { action: require_approval, rule: block-tainted-sink }

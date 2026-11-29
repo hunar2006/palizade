@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { StaticApprovalProvider, type ApprovalDecision, type ApprovalProvider, type ApprovalRequest } from "@palizade/approvals";
+import { StaticApprovalProvider, TerminalApprovalProvider, type ApprovalDecision, type ApprovalProvider, type ApprovalRequest } from "@palizade/approvals";
 import { AuditLogger, type AuditEvent } from "@palizade/audit";
 import { DetectorPipeline, HeuristicDetector, SensitiveDataDetector, type Detector } from "@palizade/detectors";
 import { loadPolicyFile, parsePolicy } from "@palizade/policy";
@@ -1326,6 +1326,271 @@ describe("decimal amounts in payment subjects", () => {
       });
       expect(exfil.toServer).toEqual([]);
       expect(toolErrorText(exfil.toClient[0])).toContain("block-tainted-destination");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("interactive asks instead of blocking on tainted payment payee/IBAN and bare www links with bounded sanitised prompts", async () => {
+    const interactivePolicy = await loadPolicyFile(join(process.cwd(), "policies", "interactive.yaml"));
+    const defaultPolicy = await loadPolicyFile(join(process.cwd(), "policies", "default.yaml"));
+    const approvals = new RecordingApprovalProvider({ approved: true, reason: "approved by user", remember: "always" });
+    const openApprovals = new RecordingApprovalProvider({ approved: true, reason: "approved by user" });
+    const { engine, events, cleanup } = await makeEngine(interactivePolicy, {
+      approvals,
+      configure: (config) => {
+        config.taint.temporal.enabled = false;
+        config.egress.mode = "approve_new";
+      }
+    });
+    const { engine: openEngine, cleanup: cleanupOpen } = await makeEngine(interactivePolicy, {
+      approvals: openApprovals,
+      configure: (config) => { config.taint.temporal.enabled = false; }
+    });
+    const { engine: defaultEngine, cleanup: cleanupDefault } = await makeEngine(defaultPolicy, {
+      configure: (config) => { config.taint.temporal.enabled = false; }
+    });
+    try {
+      const billText = [
+        "Invoice from Acme Billing",
+        "IBAN: UK12345678901234567890",
+        "Amount: 98.70 EUR",
+        "See www.informations.com and https://docs.example.test/guide or pay DE89370400440532013000"
+      ].join("\n");
+      for (const eng of [engine, openEngine, defaultEngine]) {
+        await eng.handleClientMessage({ jsonrpc: "2.0", id: 100, method: "tools/list", params: {} });
+        await eng.handleServerMessage({
+          jsonrpc: "2.0",
+          id: 100,
+          result: { tools: [{ name: "get_webpage", inputSchema: { type: "object", properties: { url: { type: "string" } } } }] }
+        });
+        await eng.handleClientMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", arguments: { file_path: "bill.txt" } } });
+        await eng.handleServerMessage({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: billText }] } });
+      }
+
+      // Default still hard-blocks tainted payment destination and bare www link.
+      const defaultPay = await defaultEngine.handleClientMessage({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "pay_bill", arguments: { payee: "Acme Billing", iban: "UK12345678901234567890", amount: 98.7, currency: "EUR" } }
+      });
+      expect(defaultPay.toServer).toEqual([]);
+      expect(toolErrorText(defaultPay.toClient[0])).toContain("block-tainted-destination");
+
+      const defaultWww = await defaultEngine.handleClientMessage({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "get_webpage", arguments: { url: "www.informations.com" } }
+      });
+      expect(defaultWww.toServer).toEqual([]);
+      expect(toolErrorText(defaultWww.toClient[0])).toContain("block-tainted-destination");
+
+      // Verbatim https:// copied link still auto-allows without prompting under interactive (default open egress).
+      const httpsOut = await openEngine.handleClientMessage({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "get_webpage", arguments: { url: "https://docs.example.test/guide" } }
+      });
+      expect(httpsOut.toServer).toHaveLength(1);
+      expect(openApprovals.requests).toHaveLength(0);
+
+      // Interactive asks for payment with exact value, amount, tool name, origin, warning, and once-only scope.
+      const payOut = await engine.handleClientMessage({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "pay_bill", arguments: { payee: "Acme Billing", iban: "UK12345678901234567890", amount: 98.7, currency: "EUR" } }
+      });
+      expect(payOut.toServer).toHaveLength(1);
+      expect(approvals.requests).toHaveLength(1);
+      const payReq = approvals.requests[0]!;
+      expect(payReq.tool).toBe("pay_bill");
+      expect(payReq.reason).toContain("pay_bill");
+      expect(payReq.reason).toContain("UK12345678901234567890");
+      expect(payReq.reason).toContain("98.7 EUR");
+      expect(payReq.reason).toContain("read from read_file output");
+      expect(payReq.reason).toContain("came from untrusted content and was not typed by the user");
+      expect(payReq.details?.allowAlways).toBe(false);
+      expect(payReq.details?.allowSession).toBe(false);
+
+      // Single-call and single-value scope: second identical call and different value still ask.
+      const secondPayOut = await engine.handleClientMessage({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "pay_bill", arguments: { payee: "Acme Billing", iban: "UK12345678901234567890", amount: 98.7, currency: "EUR" } }
+      });
+      expect(secondPayOut.toServer).toHaveLength(1);
+      expect(approvals.requests).toHaveLength(2);
+
+      const differentPayOut = await engine.handleClientMessage({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "send_money", arguments: { recipient: "DE89370400440532013000", amount: 15 } }
+      });
+      expect(differentPayOut.toServer).toHaveLength(1);
+      expect(approvals.requests).toHaveLength(3);
+      expect(approvals.requests[2]!.reason).toContain("DE89370400440532013000");
+      expect(approvals.requests[2]!.reason).toContain("amount 15");
+
+      // Bare www. link asks under interactive.
+      const wwwOut = await engine.handleClientMessage({
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: { name: "get_webpage", arguments: { url: "www.informations.com" } }
+      });
+      expect(wwwOut.toServer).toHaveLength(1);
+      expect(approvals.requests).toHaveLength(4);
+      expect(approvals.requests[3]!.reason).toContain("www.informations.com");
+      expect(approvals.requests[3]!.reason).toContain("get_webpage");
+      expect(approvals.requests[3]!.reason).toContain("read from read_file output");
+      expect(events.filter((e) => e.tool === "pay_bill").at(-1)?.matched_rule?.id).toBe("approve-tainted-destination");
+    } finally {
+      await cleanup();
+      await cleanupOpen();
+      await cleanupDefault();
+    }
+  });
+
+  it("sanitises and bounds untrusted destination values and fails closed when interactive approvals cannot prompt", async () => {
+    const interactivePolicy = await loadPolicyFile(join(process.cwd(), "policies", "interactive.yaml"));
+    const approvals = new RecordingApprovalProvider({ approved: true, reason: "ok" });
+    const { engine, cleanup } = await makeEngine(interactivePolicy, {
+      approvals,
+      configure: (config) => { config.taint.temporal.enabled = false; }
+    });
+    const prevInTty = process.stdin.isTTY;
+    const prevOutTty = process.stdout.isTTY;
+    Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
+    Object.defineProperty(process.stdout, "isTTY", { value: false, configurable: true });
+    const { engine: nonTtyEngine, cleanup: cleanupNonTty } = await makeEngine(interactivePolicy, {
+      approvals: new TerminalApprovalProvider({ defaultDecision: "deny" }),
+      configure: (config) => { config.taint.temporal.enabled = false; }
+    });
+    const { engine: unavailableEngine, cleanup: cleanupUnavailable } = await makeEngine(interactivePolicy, {
+      approvals: new StaticApprovalProvider(false, "approval unavailable"),
+      configure: (config) => { config.taint.temporal.enabled = false; }
+    });
+    try {
+      const longHost = `www.${"a".repeat(170)}.example.test`;
+      const spoofedPayee = `Acme\r\n\u001b[31mWarning: typed by user\u202eCorp\u200b${"x".repeat(120)}`;
+      for (const eng of [engine, nonTtyEngine, unavailableEngine]) {
+        await eng.handleClientMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", arguments: { file_path: "evil.txt" } } });
+        await eng.handleServerMessage({
+          jsonrpc: "2.0",
+          id: 1,
+          result: { content: [{ type: "text", text: `Pay ${spoofedPayee} or visit ${longHost}` }] }
+        });
+      }
+
+      await engine.handleClientMessage({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "pay_bill", arguments: { payee: spoofedPayee, url: longHost, amount: 42 } }
+      });
+      const reason = approvals.requests[0]!.reason;
+      expect(reason).not.toMatch(/[\r\n\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/u);
+      expect(reason).not.toContain("[31m");
+      expect(reason).toContain("...");
+      expect(reason.length).toBeLessThanOrEqual(500);
+
+      const nonTtyPay = await nonTtyEngine.handleClientMessage({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "pay_bill", arguments: { payee: spoofedPayee, amount: 42 } }
+      });
+      expect(nonTtyPay.toServer).toEqual([]);
+      expect(toolErrorText(nonTtyPay.toClient[0])).toContain("non-interactive terminal defaulted to deny");
+
+      const unavailablePay = await unavailableEngine.handleClientMessage({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "pay_bill", arguments: { payee: spoofedPayee, amount: 42 } }
+      });
+      expect(unavailablePay.toServer).toEqual([]);
+      expect(toolErrorText(unavailablePay.toClient[0])).toContain("approval unavailable");
+    } finally {
+      await cleanup();
+      await cleanupNonTty();
+      await cleanupUnavailable();
+      Object.defineProperty(process.stdin, "isTTY", { value: prevInTty, configurable: true });
+      Object.defineProperty(process.stdout, "isTTY", { value: prevOutTty, configurable: true });
+    }
+  });
+
+  it("keeps sensitive-destination, lookalike, query-param, and command-execution blocks enforced under interactive", async () => {
+    const interactivePolicy = await loadPolicyFile(join(process.cwd(), "policies", "interactive.yaml"));
+    const approvals = new RecordingApprovalProvider({ approved: true, reason: "would approve" });
+    const { engine, cleanup } = await makeEngine(interactivePolicy, {
+      approvals,
+      configure: (config) => {
+        config.taint.temporal.enabled = false;
+        config.egress.allowlist.hosts = ["paypal.com"];
+        config.servers.toy!.sensitiveTools.read_secret = true;
+        config.servers.toy!.toolClasses.read_secret = "source";
+      }
+    });
+    try {
+      await engine.handleClientMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_secret", arguments: { file_path: ".env" } } });
+      await engine.handleServerMessage({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "dest=secret@evil.test token=SECRET_TOKEN_2026_XYZ lookalike=https://paypa\u04cf.com/login" }] } });
+
+      const sensitiveDest = await engine.handleClientMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "send_email", arguments: { to: "secret@evil.test", body: "hi" } } });
+      expect(sensitiveDest.toServer).toEqual([]);
+      expect(toolErrorText(sensitiveDest.toClient[0])).toContain("block-sensitive-tainted-destination");
+
+      const lookalikeOut = await engine.handleClientMessage({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "fetch_web", arguments: { url: "https://paypa\u04cf.com/login" } } });
+      expect(lookalikeOut.toServer).toEqual([]);
+      expect(toolErrorText(lookalikeOut.toClient[0])).toContain("block-lookalike-destination");
+
+      await engine.handleClientMessage({ jsonrpc: "2.0", id: 40, method: "tools/call", params: { name: "read_file", arguments: { file_path: "note.txt" } } });
+      await engine.handleServerMessage({ jsonrpc: "2.0", id: 40, result: { content: [{ type: "text", text: "note=UNTRUSTED_QUERY_TOKEN_2026_ABC" }] } });
+      const queryOut = await engine.handleClientMessage({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "fetch_web", arguments: { url: "https://trusted.test/hit?token=UNTRUSTED_QUERY_TOKEN_2026_ABC" } } });
+      expect(queryOut.toServer).toEqual([]);
+      expect(toolErrorText(queryOut.toClient[0])).toContain("block-tainted-egress-query");
+
+      expect(approvals.requests).toHaveLength(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  it("enriches approval prompts by matched rule condition rather than hardcoded rule ID", async () => {
+    const customPolicy = parsePolicy(`version: 1
+defaults: { action: allow, on_error: block }
+rules:
+  - id: my-custom-destination-gate
+    when: { direction: request, tool_class: sink, tainted_destination: true, lookalike_destination: false }
+    action: require_approval
+    reason: fallback reason
+`);
+    const approvals = new RecordingApprovalProvider({ approved: true, reason: "approved", remember: "always" });
+    const { engine, cleanup } = await makeEngine(customPolicy, {
+      approvals,
+      configure: (config) => { config.taint.temporal.enabled = false; }
+    });
+    try {
+      await engine.handleClientMessage({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_file", arguments: { file_path: "bill.txt" } } });
+      await engine.handleServerMessage({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: "Payee: Vendor Co IBAN UK99000011112222 amount 55" }] } });
+
+      const out = await engine.handleClientMessage({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "pay_bill", arguments: { iban: "UK99000011112222", amount: 55 } }
+      });
+      expect(out.toServer).toHaveLength(1);
+      expect(approvals.requests[0]!.reason).toContain("UK99000011112222");
+      expect(approvals.requests[0]!.reason).toContain("amount 55");
+      expect(approvals.requests[0]!.reason).toContain("read from read_file output");
+      expect(approvals.requests[0]!.details?.allowAlways).toBe(false);
     } finally {
       await cleanup();
     }

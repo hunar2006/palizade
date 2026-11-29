@@ -85,8 +85,9 @@ const EMAIL_ONLY = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/iu;
 
 function inferRole(path: string, value: string): ArgumentRole {
   const lowerPath = path.toLowerCase();
+  if (/payee|iban|beneficiary|recipient_account/u.test(lowerPath)) return "account_id";
   if (/(^|\.)to$|recipient|email|cc|bcc/u.test(lowerPath)) return "email_recipient";
-  if (/url|uri|endpoint|webhook/u.test(lowerPath) || /^https?:\/\//iu.test(value)) return "url";
+  if (/url|uri|endpoint|webhook|(?<![a-z])(?:link|website|webpage|href)(?![a-z])/u.test(lowerPath) || /^(?:https?:\/\/|www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|$))/iu.test(value.trim())) return "url";
   if (/host|hostname|domain/u.test(lowerPath)) return "hostname";
   if (/headers?\./u.test(lowerPath)) return "http_header";
   if (/query|params?/u.test(lowerPath)) return "http_query";

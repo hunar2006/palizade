@@ -10,11 +10,29 @@ import type { PalizadeConfig } from "./config.js";
 const learnedSchema = z.object({ hosts: z.array(z.string()).default([]), emails: z.array(z.string()).default([]), destinations: z.array(z.string()).default([]) }).strict();
 const maxLearnedBytes = 1024 * 1024;
 
+const BARE_WWW_URL_RE = /^www\.[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?(?:[/?#]|$)/iu;
+
+/** Parses an explicit http(s) URL or a bare scheme-less `www.` URL into a URL object. */
+export function parseUrlWithOptionalWwwScheme(raw: string): URL | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    return new URL(trimmed);
+  } catch {
+    if (!BARE_WWW_URL_RE.test(trimmed)) return undefined;
+    try {
+      return new URL(`http://${trimmed}`);
+    } catch {
+      return undefined;
+    }
+  }
+}
+
 export function destinationEntries(fields: ArgumentField[]): string[] {
   return [...new Set(fields.flatMap((field) => {
     if (field.role === "url") {
-      try { return [`host:${canonicalHost(new URL(field.text).hostname)}`]; }
-      catch { return [`invalid:${field.text}`]; }
+      const parsed = parseUrlWithOptionalWwwScheme(field.text);
+      return parsed ? [`host:${canonicalHost(parsed.hostname)}`] : [`invalid:${field.text}`];
     }
     if (field.role === "hostname") return [`host:${canonicalHost(field.text)}`];
     if (field.role === "email_recipient") return [`email:${canonicalEmail(field.text)}`];

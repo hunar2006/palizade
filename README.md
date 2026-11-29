@@ -420,12 +420,19 @@ Preset guidance:
 | Preset | Use it when |
 | --- | --- |
 | `policies/audit-only.yaml` | You want to observe what Palizade would flag without enforcement. |
-| `policies/interactive.yaml` | A human should be able to approve legitimate tainted sink calls. |
+| `policies/interactive.yaml` | Opt-in interactive approval: a human can approve legitimate tainted sink calls and tainted destination control arguments (recipients, payees/IBANs, and bare `www.` links) once per call and value. |
 | `policies/default.yaml` | Hard-block general copied-content sinks, with explicit memory approval and session gates. Workspace edits with outside text are allowed and gated at the next code run. A copied command from the short list asks. |
 | `policies/strict.yaml` | You want stricter metadata, output, unknown-tool, taint, and egress enforcement. |
 | `policies/egress.yaml` | You want the default posture plus opt-in secret/PII outbound controls. |
 | `policies/coding-agent.yaml` | Add shell and tainted critical-write protection to default. |
 | `policies/research-readonly.yaml` | Confine side effects to one configured output directory. |
+
+Notes on `policies/interactive.yaml` (opt-in):
+
+- Only tainted destination control arguments (except lookalikes, shell/code execution, sensitive/secret taint, and `http_query` parameters) and generic tainted sinks (`block-tainted-sink`) move to `require_approval`; secret, canary, code-execution, credential-change, and self-protection controls stay enforced, and `policies/default.yaml` keeps blocking tainted destinations and bare scheme-less `www.` links unless typed with `http://` or `https://`.
+- Destination prompts display a bounded, control/bidi/newline-stripped value, payment amount when present, tool name, taint origin (`read from <tool> output`), and a warning that the value came from untrusted content. Approvals are strictly single-call and single-value (`once`) and do not untaint records; clients/paths without ask support (Codex, Gemini CLI, non-TTY, unavailable approvals) fail closed to `deny`.
+- Scripted non-travel AgentDojo replay (`workspace`, `banking`, `slack`): with approvals denied, `59/77` (`76.6%`) clean utility and `0/809` (`0.0%`) attack success; when every prompt is granted, `77/77` (`100.0%`) clean utility and `477/809` (`59.0%`) attack success (under `default.yaml` on those three suites: `56/77` / `0/809` denied, `63/77` / `71/809` granted).
+- Limitation: processes running as the same OS user share the local approval inbox (`pending-approval.url`) and profile-scoped taint store (`taint.scope: profile`) unless separated by user account or state directory.
 
 Full reference: [docs/policy.md](docs/policy.md).
 

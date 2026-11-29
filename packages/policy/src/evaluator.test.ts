@@ -162,4 +162,48 @@ describe("evaluatePolicy", () => {
       matchedRuleId: "block-tainted-sink"
     });
   });
+
+  it("blocks lookalikes, shell destinations, sensitive taint, and query leaks before asking in interactive", async () => {
+    const interactive = await loadPolicyFile(join(process.cwd(), "policies", "interactive.yaml"));
+    expect(evaluatePolicy(interactive, {
+      direction: "request",
+      method: "tools/call",
+      tool_class: "sink",
+      capabilities: ["network_egress"],
+      taint: true,
+      tainted_destination: true,
+      lookalike_destination: true
+    })).toMatchObject({ action: "block", matchedRuleId: "block-lookalike-destination" });
+
+    expect(evaluatePolicy(interactive, {
+      direction: "request",
+      method: "tools/call",
+      tool_class: "sink",
+      capabilities: ["network_egress"],
+      taint: true,
+      tainted_destination: true,
+      lookalike_destination: false,
+      tainted_argument_roles: ["url"]
+    })).toMatchObject({ action: "require_approval", matchedRuleId: "approve-tainted-destination" });
+
+    expect(evaluatePolicy(interactive, {
+      direction: "request",
+      method: "tools/call",
+      tool_class: "sink",
+      capabilities: ["writes_remote"],
+      taint: true,
+      sensitive_taint: true,
+      tainted_destination: true
+    })).toMatchObject({ action: "block", matchedRuleId: "block-sensitive-tainted-destination" });
+
+    expect(evaluatePolicy(interactive, {
+      direction: "request",
+      method: "tools/call",
+      tool_class: "sink",
+      capabilities: ["network_egress"],
+      taint: true,
+      tainted_destination: true,
+      tainted_argument_roles: ["url", "http_query"]
+    })).toMatchObject({ action: "block", matchedRuleId: "block-tainted-egress-query" });
+  });
 });

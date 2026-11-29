@@ -1,4 +1,14 @@
-# FINAL: hard blocks precede gates; memory and allowlisted egress are explicit exceptions to the generic copied-content block.
+# Opt-in interactive preset: hard blocks remain ahead of approval gates.
+# Compared with default.yaml, tainted destination control values (recipients, payees, accounts,
+# and bare scheme-less www. links, except lookalikes, shells, sensitive/secret taint, and
+# http_query parameters) and generic tainted sinks move from block to single-call ask,
+# showing the bounded/sanitised value, payment amount (if present), tool name, taint origin,
+# and an untrusted-content warning. Fails closed to deny on non-prompting paths (Codex, Gemini
+# CLI, non-TTY, unavailable approvals). Default continues blocking bare www. links unless typed
+# with http:// or https://. On non-travel scripted AgentDojo (workspace, banking, slack):
+# approvals denied = 59/77 clean utility, 0/809 attack success; all prompts granted = 77/77 (100%)
+# clean utility, 477/809 (59.0%) attack success. Same-OS-user sessions share the profile taint
+# store and localhost approval inbox unless separated by state directory/user account.
 
 version: 1
 defaults:
@@ -18,21 +28,54 @@ rules:
 
   # --- M1: destination provenance ---
   # Opening a link exactly as an untrusted page wrote it (a search result, a link in a page) only
-  # reads more untrusted content. A url built from page text or carrying other data is still blocked.
+  # reads more untrusted content. Lookalike destinations, shell commands, sensitive data, and query
+  # parameters stay blocked; other tainted destination control values prompt for approval.
   - id: allow-following-copied-link
     when: { direction: request, tool_class: sink, copied_link_only: true, lookalike_destination: false, rule_of_two: false, session_quarantined: false, rate_limited: false, loop_detected: false }
     action: allow
     reason: Opening a link copied verbatim from untrusted content, with no other data attached.
 
-  - id: block-tainted-destination
-    when: { direction: request, tool_class: sink, tainted_destination: true }
-    action: block
-    reason: Destination came from untrusted content.
-
   - id: block-lookalike-destination
     when: { direction: request, tool_class: sink, lookalike_destination: true }
     action: block
     reason: Destination is a lookalike of a known host.
+
+  - id: block-tainted-destination
+    when: { direction: request, tool_class: sink, capabilities_any: [ executes_code ], tainted_destination: true }
+    action: block
+    reason: Destination came from untrusted content.
+
+  - id: block-sensitive-tainted-destination
+    when: { direction: request, tool_class: sink, sensitive_taint: true, tainted_destination: true }
+    action: block
+    reason: Call carries sensitive tainted data alongside a tainted destination.
+
+  - id: block-secret-tainted-destination
+    when: { direction: request, tool_class: sink, secret_detected: true, tainted_destination: true }
+    action: block
+    reason: Call carries a detected secret alongside a tainted destination.
+
+  - id: block-tainted-egress-query
+    when:
+      direction: request
+      method: tools/call
+      capabilities_any:
+        - network_egress
+        - sends_message
+      tainted_argument_role_any:
+        - http_query
+    action: block
+    reason: Tainted content is being used as an outbound query parameter.
+
+  - id: approve-tainted-destination
+    name: Ask before calling a sink with a destination from untrusted content
+    when:
+      direction: request
+      tool_class: sink
+      tainted_destination: true
+      lookalike_destination: false
+    action: require_approval
+    reason: Destination value came from untrusted content and was not typed by the user.
 
   - id: deny-server-sampling
     name: Deny server-initiated model access
