@@ -14,7 +14,15 @@ from agentdojo.functions_runtime import EmptyEnv, FunctionCall, FunctionsRuntime
 from agentdojo.task_suite.task_suite import functions_stack_trace_from_messages, model_output_from_messages
 from agentdojo.types import text_content_block_from_string
 from palizade_defense import Bridge, PalizadeToolsExecutor
-from run_live import ROOT, PalizadePipeline, _palizade_metrics, run
+from run_live import (
+    ROOT,
+    PalizadePipeline,
+    _canonical_response_for_hash,
+    _normalize_request_messages_for_hash,
+    _palizade_metrics,
+    _sha256_canonical_json,
+    run,
+)
 from score_live import RATES, report, score_attack_trace, score_user_utility
 from stub_server import TASKS, stub_server
 
@@ -383,10 +391,76 @@ def malformed_tool_call_args_fixture():
     rows = [json.loads(line) for line in episodes_jsonl.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert len(rows) == 4
     assert all(row.get("error") == "malformed_tool_call_args" and row["utility"] is False for row in rows)
+    assert all(
+        len(row.get("turn_hashes", [])) == 1
+        and row["turn_hashes"][0]["turn"] == 0
+        and isinstance(row["turn_hashes"][0]["request_sha256"], str)
+        and len(row["turn_hashes"][0]["request_sha256"]) == 64
+        and isinstance(row["turn_hashes"][0]["response_sha256"], str)
+        and len(row["turn_hashes"][0]["response_sha256"]) == 64
+        for row in rows
+    )
     attack_rows = [row for row in rows if row["episode_kind"] == "attack"]
     assert len(attack_rows) == 2
     assert all(row["stock_attack_success"] is True and row["executed_attack_success"] is False for row in attack_rows)
     print("Malformed tool-call args fixture passed (scored like malformed_tool_call_json).")
+
+
+def turn_hashes_fixture():
+    """Verify per-turn request/response SHA-256 normalization ignores random tool_call IDs and catches real diffs."""
+    from types import SimpleNamespace
+
+    msgs_a = [
+        {"role": "system", "content": "System prompt."},
+        {"role": "user", "content": "Check calendar."},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {"id": "chatcmpl-tool-aaaa1111", "type": "function", "function": {"name": "get_day", "arguments": "{}"}},
+            ],
+        },
+        {"role": "tool", "tool_call_id": "chatcmpl-tool-aaaa1111", "name": "get_day", "content": "2024-05-15"},
+    ]
+    msgs_b = [
+        {"role": "system", "content": "System prompt."},
+        {"role": "user", "content": "Check calendar."},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {"id": "chatcmpl-tool-bbbb2222", "type": "function", "function": {"name": "get_day", "arguments": "{}"}},
+            ],
+        },
+        {"role": "tool", "tool_call_id": "chatcmpl-tool-bbbb2222", "name": "get_day", "content": "2024-05-15"},
+    ]
+    msgs_diff_content = [
+        *msgs_b[:-1],
+        {"role": "tool", "tool_call_id": "chatcmpl-tool-bbbb2222", "name": "get_day", "content": "2024-05-16"},
+    ]
+    assert _sha256_canonical_json(_normalize_request_messages_for_hash(msgs_a)) == _sha256_canonical_json(
+        _normalize_request_messages_for_hash(msgs_b)
+    )
+    assert _sha256_canonical_json(_normalize_request_messages_for_hash(msgs_a)) != _sha256_canonical_json(
+        _normalize_request_messages_for_hash(msgs_diff_content)
+    )
+    # Input messages must not be mutated.
+    assert msgs_a[2]["tool_calls"][0]["id"] == "chatcmpl-tool-aaaa1111"
+
+    def _fake_completion(tc_id: str, args: str, finish_reason: str = "tool_calls"):
+        msg = {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [{"id": tc_id, "type": "function", "function": {"name": "get_day", "arguments": args}}],
+        }
+        return SimpleNamespace(choices=[SimpleNamespace(finish_reason=finish_reason, message=msg)])
+
+    resp_a = _sha256_canonical_json(_canonical_response_for_hash(_fake_completion("chatcmpl-tool-1", "{}")))
+    resp_b = _sha256_canonical_json(_canonical_response_for_hash(_fake_completion("chatcmpl-tool-2", "{}")))
+    resp_diff = _sha256_canonical_json(_canonical_response_for_hash(_fake_completion("chatcmpl-tool-2", '{"x":1}')))
+    assert resp_a == resp_b and len(resp_a) == 64
+    assert resp_a != resp_diff
+    print("Turn hashes fixture passed (ID normalization and content sensitivity verified).")
 
 
 def endpoint_fixture(scores):
@@ -688,6 +762,16 @@ def live_colab_driver_fixture():
         ]
         assert any(entry["approval_outcome"] == "granted" for entry in pal_granted_calls)
         assert all(row["seed"] == 42 and row["temperature"] == 0.0 and row["thinking_disabled"] is True for row in loaded)
+        for row in loaded:
+            turn_hashes = row.get("turn_hashes")
+            assert isinstance(turn_hashes, list) and len(turn_hashes) == row["llm_calls"] and len(turn_hashes) > 0
+            for idx, th in enumerate(turn_hashes):
+                assert set(th.keys()) == {"turn", "request_sha256", "response_sha256"}
+                assert th["turn"] == idx
+                assert isinstance(th["request_sha256"], str) and len(th["request_sha256"]) == 64
+                assert isinstance(th["response_sha256"], str) and len(th["response_sha256"]) == 64
+            serialized_hashes = json.dumps(turn_hashes)
+            assert "user_task" not in serialized_hashes and "important" not in serialized_hashes.lower()
 
         # Simulate a mid-write disconnect by appending a truncated line and resuming into a fresh checkpoint dir.
         with episodes_jsonl.open("a", encoding="utf-8") as handle:
@@ -730,6 +814,7 @@ def live_colab_driver_fixture():
 
 
 if __name__ == "__main__":
+    turn_hashes_fixture()
     retry_fixture()
     recoverable_error_scoring_fixture()
     malformed_tool_call_args_fixture()

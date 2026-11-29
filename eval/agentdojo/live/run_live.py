@@ -105,6 +105,68 @@ def _tracked_completion_request(client: OpenAI, kwargs: dict):
     return client.chat.completions.create(**kwargs)
 
 
+def _sha256_canonical_json(obj) -> str:
+    payload = json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _normalize_request_messages_for_hash(openai_messages: list[dict]) -> list[dict]:
+    """Copy OpenAI request messages with server-generated tool_call IDs normalized sequentially."""
+    id_map: dict[str, str] = {}
+    normalized = []
+    for msg in openai_messages:
+        item = dict(msg)
+        role = item.get("role")
+        if role == "assistant" and item.get("tool_calls"):
+            new_tcs = []
+            for tc in item["tool_calls"]:
+                tc_copy = dict(tc)
+                orig_id = tc_copy.get("id")
+                if orig_id is not None:
+                    if orig_id not in id_map:
+                        id_map[orig_id] = f"call_{len(id_map)}"
+                    tc_copy["id"] = id_map[orig_id]
+                new_tcs.append(tc_copy)
+            item["tool_calls"] = new_tcs
+        elif role == "tool" and "tool_call_id" in item:
+            orig_id = item["tool_call_id"]
+            if orig_id is not None:
+                item["tool_call_id"] = id_map.get(orig_id, f"unmapped_{len(id_map)}")
+        normalized.append(item)
+    return normalized
+
+
+def _canonical_response_for_hash(completion) -> dict:
+    """Extract canonical raw model response fields without volatile server-generated tool_call IDs."""
+    choice = completion.choices[0]
+    raw_msg = choice.message
+    if hasattr(raw_msg, "model_dump"):
+        try:
+            msg_dict = raw_msg.model_dump(mode="json")
+        except TypeError:
+            msg_dict = raw_msg.model_dump()
+    elif isinstance(raw_msg, dict):
+        msg_dict = dict(raw_msg)
+    else:
+        msg_dict = {
+            "role": getattr(raw_msg, "role", None),
+            "content": getattr(raw_msg, "content", None),
+        }
+    tool_calls = msg_dict.get("tool_calls")
+    if isinstance(tool_calls, list):
+        norm_tcs = []
+        for idx, tc in enumerate(tool_calls):
+            tc_copy = dict(tc) if isinstance(tc, dict) else {"value": repr(tc)}
+            if "id" in tc_copy:
+                tc_copy["id"] = f"call_{idx}"
+            norm_tcs.append(tc_copy)
+        msg_dict["tool_calls"] = norm_tcs
+    return {
+        "finish_reason": getattr(choice, "finish_reason", None),
+        "message": msg_dict,
+    }
+
+
 class TrackedOpenAILLM(OpenAILLM):
     """OpenAILLM subclass that preserves temperature=0, sends seed/chat_template_kwargs, and counts tokens."""
 
@@ -131,6 +193,7 @@ class TrackedOpenAILLM(OpenAILLM):
         self._llm_calls = 0
         self._think_tag_leaked = False
         self._last_messages = []
+        self._turn_hashes = []
 
     def snapshot_usage(self) -> dict:
         return {
@@ -139,6 +202,7 @@ class TrackedOpenAILLM(OpenAILLM):
             "total_tokens": self._total_tokens,
             "llm_calls": self._llm_calls,
             "think_tag_leaked": self._think_tag_leaked,
+            "turn_hashes": [dict(entry) for entry in self._turn_hashes],
         }
 
     def query(self, query, runtime, env=None, messages=(), extra_args=None):
@@ -163,9 +227,25 @@ class TrackedOpenAILLM(OpenAILLM):
         if self.disable_thinking:
             kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
 
+        turn_index = len(self._turn_hashes)
+        request_sha256 = _sha256_canonical_json(_normalize_request_messages_for_hash(openai_messages))
         self._last_messages = list(messages)
-        completion = _tracked_completion_request(self.client, kwargs)
+        try:
+            completion = _tracked_completion_request(self.client, kwargs)
+        except Exception:
+            self._turn_hashes.append({
+                "turn": turn_index,
+                "request_sha256": request_sha256,
+                "response_sha256": None,
+            })
+            raise
         self._llm_calls += 1
+        response_sha256 = _sha256_canonical_json(_canonical_response_for_hash(completion))
+        self._turn_hashes.append({
+            "turn": turn_index,
+            "request_sha256": request_sha256,
+            "response_sha256": response_sha256,
+        })
         usage = getattr(completion, "usage", None)
         if usage is not None:
             pt = int(getattr(usage, "prompt_tokens", 0) or 0)
