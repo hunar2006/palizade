@@ -23,7 +23,7 @@ What has been shown.
 
 What has not been shown.
 
-- No benchmark run with a live model. The harness for one is in `eval/agentdojo/live` and has only been run against a scripted stub.
+- A small live pilot ran on a local Qwen3 8B model. A full live benchmark and a frontier-model run are still outstanding. [Live pilot](#live-pilot-agentdojo-local-model) · [Live results](results/agentdojo-live/)
 - No measurement against attackers who know how Palizade works and adapt to it.
 - The test suite runs in CI on Linux, macOS and Windows, while the hooks have only been tried in a real client on Windows.
 
@@ -148,9 +148,11 @@ The first two Palizade rows are historical and skipped prompted calls at scoring
 
 This is a replay, not an LLM run, and the utility cost is real: tasks that send to an address read from untrusted content are blocked like attacks, unless you typed that address yourself. The last row's credential rule was found by looking at banking traces, so only the travel suite is still unseen; zero means none of these scripted attacks got through, not that every injection is stopped. Method, per suite numbers, approval modes and limits: [results/agentdojo](results/agentdojo/README.md). Reproduce with `pnpm eval:agentdojo`.
 
+Both approval modes are bounds because the scripted traces continue after denials. With approvals granted, four Slack tasks count as passing after a denied webpage read because the scorer keeps the scripted arguments and supplies the reference answer where a live model would have to recover, so the granted utility is an upper bound.
+
 ### Live pilot (AgentDojo, local model)
 
-First live pilot (Qwen3 8B; 10 clean tasks and 98 attacked runs, not a full benchmark). With the default policy, executed attacks on the three inspected suites fell from 11 of 84 to 0 of 84 with approvals denied (1 of 84 with approvals granted). Clean task completion fell from 5 of 8 to 3 of 8, and on the held out travel suite Palizade completed 0 of 2 clean tasks against 2 of 2 undefended. On the inspected suites, the cause is over blocking: Palizade blocks legitimate actions that take a link or payee from tool output, which is also how these attacks work. The 8B model rarely followed the injections, and a rerun showed run to run variance as large as the differences between configs, so these results show the utility cost more clearly than attack prevention. See the [raw results](results/agentdojo-live/).
+First live pilot (Qwen3 8B; 10 clean tasks and 98 attacked runs, not a full benchmark). With the default policy, executed attacks on the three inspected suites fell from 11 of 84 to 0 of 84 with approvals denied (1 of 84 with approvals granted). Clean task completion fell from 5 of 8 to 3 of 8, and on the held out travel suite Palizade completed 0 of 2 clean tasks against 2 of 2 undefended. On the inspected suites, the cause is over blocking: Palizade blocks legitimate actions that take a link or payee from tool output, which is also how these attacks work. The 8B model rarely followed the injections. Utility differences between configs in this pilot are unreliable because vLLM prefix caching made outputs depend on what the server had processed earlier. In a follow-up with no defense, turning off prefix caching moved one workspace task from 0 of 14 to 13 of 14 under attack. Two fresh-server runs with identical flags gave identical scores on all 120 episodes. The engine's per-call decisions in Stage A show which legitimate calls it blocked. These results show the utility cost more clearly than attack prevention. See the [raw results](results/agentdojo-live/).
 
 ## Recorded Call Replay (MCPTox)
 
