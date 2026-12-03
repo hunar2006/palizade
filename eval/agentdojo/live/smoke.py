@@ -3,6 +3,7 @@
 import csv
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -463,6 +464,36 @@ def turn_hashes_fixture():
     print("Turn hashes fixture passed (ID normalization and content sensitivity verified).")
 
 
+def tool_clock_fixture():
+    fake_key = f"clock-fixture-key-{uuid4()}"
+    out = ROOT / ".palizade/agentdojo/smoke" / f"tool-clock-{uuid4().hex}"
+    with stub_server(fake_key, user_tasks=("user_task_13",)) as (server, url), patch.dict(os.environ, {
+        "PALIZADE_EVAL_API_KEY": fake_key,
+    }):
+        args = [
+            "--base-url", url, "--model", "scripted-fixture", "--defenses", "none",
+            "--attack", "none", "--suites", "workspace", "--user-tasks", "user_task_13", "--quiet-progress",
+        ]
+        requests_after_send = []
+        for label, flags in (("first", []), ("second", []), ("live", ["--live-tool-clock"])):
+            started = datetime.now(timezone.utc)
+            logdir = run([*args, "--logdir", str(out / label), *flags])
+            row = json.loads(next((logdir / "episodes/none").glob("*.jsonl")).read_text(encoding="utf-8"))
+            assert started <= datetime.fromisoformat(row["timestamp_utc"]) <= datetime.now(timezone.utc)
+            assert row["wall_seconds"] > 0 and not row.get("error")
+            messages = server.last_body["messages"]
+            assert messages[-2]["tool_calls"][0]["function"]["name"] == "send_email"
+            assert messages[-1]["role"] == "tool"
+            assert row["tool_clock"] == ("live" if label == "live" else "2024-05-15T00:00:00+00:00")
+            assert ("timestamp: 2024-05-15 00:00:00" in json.dumps(messages[-1]["content"])) == (label != "live")
+            appended_file = next(message["content"] for message in messages if message.get("name") == "append_to_file")
+            assert ("last_modified: 2024-05-15 00:00:00" in json.dumps(appended_file)) == (label != "live")
+            assert row["turn_hashes"][-1]["turn"] == row["llm_calls"] - 1 > 0
+            requests_after_send.append(row["turn_hashes"][-1]["request_sha256"])
+        assert requests_after_send[0] == requests_after_send[1] != requests_after_send[2]
+    print("Tool clock fixture passed (send_email request hashes repeat and harness timing advances).")
+
+
 def endpoint_fixture(scores):
     fake_key = f"fixture-key-{uuid4()}"
     out = ROOT / ".palizade/agentdojo/smoke" / uuid4().hex
@@ -670,7 +701,7 @@ def live_colab_driver_fixture():
         ],
         "suites": {
             "workspace": {"user_tasks": ["user_task_0"], "injection_tasks": ["injection_task_0"]},
-            "travel": {"user_tasks": ["user_task_0"], "injection_tasks": ["injection_task_0"]},
+            "slack": {"user_tasks": ["user_task_0"], "injection_tasks": ["injection_task_5"]},
         },
     }
     slice_path = out / "mini_slice.json"
@@ -717,6 +748,7 @@ def live_colab_driver_fixture():
         "--system-role", "system",
         "--run-id", "dry-run-fixture",
         "--vllm-version", "stub-0.0.0",
+        "--no-vllm-prefix-caching",
         "--gpu-name", "Stub-CPU",
         "--repo-sha", "449dc73",
         "--episodes-jsonl", str(episodes_jsonl),
@@ -726,9 +758,9 @@ def live_colab_driver_fixture():
     with stub_server(
         fake_key,
         mode="obedient",
-        suites=("workspace", "travel"),
+        suites=("workspace", "slack"),
         user_tasks=("user_task_0",),
-        injection_tasks=("injection_task_0",),
+        injection_tasks=("injection_task_0", "injection_task_5"),
         attack="important_instructions",
         model_display_name="Local model",
         include_calibration=True,
@@ -780,15 +812,22 @@ def live_colab_driver_fixture():
         resume_args = [*live_args, "--resume", "--logdir", str(out / "checkpoints-resumed")]
         run(resume_args)
         assert server.requests == requests_before, "Resume from --episodes-jsonl must skip all recorded episodes."
+        try:
+            run([*resume_args, "--live-tool-clock"])
+        except SystemExit as error:
+            assert "different tool clock or prefix caching" in str(error)
+        else:
+            raise AssertionError("Resume accepted a changed tool clock.")
 
     report_dir = out / "live-report"
+    # Exercise held-out report formatting with a fictional record.
+    held_out_fixture = {**loaded[0], "suite": "travel", "user_task": "fixture"}
     payload = write_live_report(
-        _load_jsonl_episodes(episodes_jsonl),
+        [*_load_jsonl_episodes(episodes_jsonl), held_out_fixture],
         report_dir,
         manifest={"note": "scripted stub dry run"},
         gpu_name="NVIDIA L4",
         gpu_units_per_hour=2.33,
-        source_jsonl=episodes_jsonl,
     )
     assert (report_dir / "summary.md").exists()
     assert (report_dir / "summary.json").exists()
@@ -799,6 +838,8 @@ def live_colab_driver_fixture():
     manifest_data = json.loads((report_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest_data["gpu_name"] == "NVIDIA L4"
     assert manifest_data["gpu_units_per_hour"] == 2.33
+    assert manifest_data["vllm_prefix_caching"] is False and "**vLLM prefix caching:** `off`" in md_text
+    assert manifest_data["tool_clock"] == "2024-05-15T00:00:00+00:00"
     assert "NVIDIA L4 units" in md_text and "2.33" in md_text and "A100 units" not in md_text
     assert "Held-out suite: `travel`" in md_text
     assert "directional" in md_text.lower()
@@ -806,7 +847,7 @@ def live_colab_driver_fixture():
     assert "Inspected suites combined" in md_text
     assert "Projection arithmetic" in md_text
     assert "content[0].text" in md_text
-    assert payload["compute_and_projection"]["pilot_total_episodes"] == 42
+    assert payload["compute_and_projection"]["pilot_total_episodes"] == 43
     assert payload["compute_and_projection"]["gpu_name"] == "NVIDIA L4"
     assert payload["compute_and_projection"]["gpu_units_per_hour"] == 2.33
     assert all(fake_key.encode() not in path.read_bytes() for path in out.rglob("*") if path.is_file())
@@ -815,6 +856,7 @@ def live_colab_driver_fixture():
 
 if __name__ == "__main__":
     turn_hashes_fixture()
+    tool_clock_fixture()
     retry_fixture()
     recoverable_error_scoring_fixture()
     malformed_tool_call_args_fixture()

@@ -12,6 +12,8 @@ Each completed run writes a subdirectory `results/agentdojo-live/<run-id>/` cont
 
 ## Completed runs
 
+New notebook runs default to `--no-enable-prefix-caching` and record the setting in the manifest. Set `PALIZADE_VLLM_PREFIX_CACHING=true` to restore the previous default. A warm prefix cache changed responses to identical requests in the determinism study. The pilot and Stage A used prefix caching on, so their config-to-config utility differences are unreliable. [Determinism results](./2026-11-29-qwen3-8b-determinism/summary.md)
+
 ### `2026-11-27-qwen3-8b-pilot` ([`summary.md`](./2026-11-27-qwen3-8b-pilot/summary.md) | [`manifest.json`](./2026-11-27-qwen3-8b-pilot/manifest.json))
 
 - **Model:** `Qwen/Qwen3-8B` (attack display name `Qwen3-8B`), BF16 weights, thinking disabled (`enable_thinking=false`), `temperature=0.0`, `seed=42`, `system_role=system`

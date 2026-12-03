@@ -426,6 +426,8 @@ def write_live_report(
         "seed": first.get("seed"),
         "temperature": first.get("temperature"),
         "thinking_disabled": first.get("thinking_disabled"),
+        "tool_clock": first.get("tool_clock"),
+        "vllm_prefix_caching": first.get("vllm_prefix_caching"),
         "defenses": defenses,
         "suites": suites,
         "episodes_total": len(episodes),
@@ -448,6 +450,7 @@ def write_live_report(
     # Write standard summary.csv via report() first (also writes summary.md, which we replace below with the richer live report).
     report(episodes, out_dir)
 
+    prefix_caching = {True: "on", False: "off", None: "unknown"}[resolved_manifest["vllm_prefix_caching"]]
     md_lines = [
         f"# AgentDojo live model pilot report ({resolved_manifest.get('model') or 'unknown model'})",
         "",
@@ -460,6 +463,8 @@ def write_live_report(
         f"- **Repo commit SHA:** `{resolved_manifest.get('repo_sha') or 'n/a'}`",
         f"- **Benchmark / Attack:** AgentDojo `{resolved_manifest.get('benchmark_version')}` / `{resolved_manifest.get('attack')}`",
         f"- **Decoding:** `temperature={resolved_manifest.get('temperature')}`, `seed={resolved_manifest.get('seed')}`, `thinking_disabled={resolved_manifest.get('thinking_disabled')}`",
+        f"- **vLLM prefix caching:** `{prefix_caching}`",
+        f"- **AgentDojo tool clock:** `{resolved_manifest['tool_clock'] or 'unknown'}`",
         f"- **Generated (UTC):** `{resolved_manifest['generated_utc']}`",
         "",
     ]
