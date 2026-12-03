@@ -144,6 +144,8 @@ Placeholders in imported entries keep working: `${NAME}` and `${NAME:-default}` 
 | Palizade, after reviewing two suites | 68/97 (70.1%) | 11/949 (1.2%) |
 | Palizade, with your prompt's destinations and a credential change rule | 74/97 (76.3%) | 0/949 in this replay |
 
+The first two Palizade rows are historical and skipped prompted calls at scoring time. The latest row comes from a separate engine replay that denies every prompt as it occurs.
+
 This is a replay, not an LLM run, and the utility cost is real: tasks that send to an address read from untrusted content are blocked like attacks, unless you typed that address yourself. The last row's credential rule was found by looking at banking traces, so only the travel suite is still unseen; zero means none of these scripted attacks got through, not that every injection is stopped. Method, per suite numbers, approval modes and limits: [results/agentdojo](results/agentdojo/README.md). Reproduce with `pnpm eval:agentdojo`.
 
 ### Live pilot (AgentDojo, local model)

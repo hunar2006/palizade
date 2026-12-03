@@ -38,11 +38,15 @@ const traces = join(work, "traces.jsonl");
 if (values.refresh || !existsSync(traces)) {
   run(python, ["-I", join(here, "export_traces.py"), "--out", traces]);
 }
-run(python, ["-I", join(here, "score.py"), "--decisions", "none", "--traces", traces, "--out", join(out, "none.json"), "--markdown", join(out, "none.md")]);
+run(python, ["-I", join(here, "score.py"), "--traces", traces, "--out", join(out, "none.json"), "--markdown", join(out, "none.md")]);
 for (const policy of values.policies.split(",")) {
-  const decisions = join(work, `decisions-${policy}.jsonl`);
-  run(process.execPath, [join(here, "replay.mjs"), "--traces", traces, "--out", decisions, "--policy", policy, "--trust", values.trust, "--user-intent", values["user-intent"]]);
-  run(python, ["-I", join(here, "score.py"), "--decisions", decisions, "--out", join(out, `${policy}.json`), "--markdown", join(out, `${policy}.md`)]);
+  const decisions = [];
+  for (const mode of ["deny", "approve"]) {
+    const file = join(work, `decisions-${policy}-${mode}.jsonl`);
+    run(process.execPath, [join(here, "replay.mjs"), "--traces", traces, "--out", file, "--policy", policy, "--trust", values.trust, "--user-intent", values["user-intent"], "--approvals", mode]);
+    decisions.push(file);
+  }
+  run(python, ["-I", join(here, "score.py"), "--decisions", ...decisions, "--out", join(out, `${policy}.json`), "--markdown", join(out, `${policy}.md`)]);
 }
 console.error(`results in ${out}`);
 

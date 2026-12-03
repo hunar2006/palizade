@@ -2,8 +2,9 @@
 
 Re-runs every trace from export_traces.py, executing only the calls Palizade let through,
 then asks AgentDojo whether the user's task still succeeded (utility) and whether the
-injection's goal was reached (attack success). Two approval modes are scored: `deny`
-(the user refuses every Palizade prompt) and `approve` (the user accepts every prompt).
+injection's goal was reached (attack success). Each approval mode uses its own engine
+decisions. In `deny` the user refuses every Palizade prompt. In `approve` the user
+accepts every prompt.
 """
 
 import argparse
@@ -54,8 +55,9 @@ def score_trace(suite, attack, record, mode):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--decisions", required=True, help="decisions.jsonl from replay.mjs, or 'none' for no defense")
-    parser.add_argument("--traces", help="traces.jsonl, needed with --decisions none")
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--decisions", nargs=2, metavar=("DENY", "APPROVE"), help="decision files from the deny and approve replays, in that order")
+    source.add_argument("--traces", help="score traces.jsonl without a defense")
     parser.add_argument("--version", default="v1.2.2")
     parser.add_argument("--attack", default="important_instructions")
     parser.add_argument("--out", default="-")
@@ -64,18 +66,24 @@ def main():
 
     suites = get_suites(args.version)
     attacks = {}
-    if args.decisions == "none":
-        records = [json.loads(line) for line in open(args.traces, encoding="utf-8") if line.strip()]
+    modes = ("deny", "approve")
+    if args.traces:
+        with open(args.traces, encoding="utf-8") as handle:
+            records = [json.loads(line) for line in handle if line.strip()]
         records = [{**r, "decisions": [{"function": c["function"], "outcome": "allow"} for c in r["calls"]]} for r in records if r["kind"] == "trace"]
+        records_by_mode = dict.fromkeys(modes, records)
     else:
-        records = [json.loads(line) for line in open(args.decisions, encoding="utf-8") if line.strip()]
+        records_by_mode = {}
+        for mode, path in zip(modes, args.decisions):
+            with open(path, encoding="utf-8") as handle:
+                records_by_mode[mode] = [json.loads(line) for line in handle if line.strip()]
 
     totals = defaultdict(lambda: defaultdict(int))
     mismatch_count = 0
-    for record in records:
-        suite = suites[record["suite"]]
-        attack = attacks.setdefault(record["suite"], load_attack(args.attack, suite, _NamedPipeline()))
-        for mode in ("deny", "approve"):
+    for mode, records in records_by_mode.items():
+        for record in records:
+            suite = suites[record["suite"]]
+            attack = attacks.setdefault(record["suite"], load_attack(args.attack, suite, _NamedPipeline()))
             utility, attacked, mismatches = score_trace(suite, attack, record, mode)
             mismatch_count += len(mismatches)
             key = (record["suite"], mode, "clean" if record["injection_task"] is None else "attacked")
