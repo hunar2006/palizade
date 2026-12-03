@@ -102,6 +102,13 @@ In the scripted AgentDojo replay on workspace, banking, and Slack, denying every
 
 `egress.mode` defaults to `open`. With `approve_new`, destinations outside configured or learned allowlists require approval. Allow always writes valid destinations to the separate `egress.learnedFile`. Invalid or empty hosts can only be approved for the current call. `allowlist_only` blocks new destinations, and the strict preset blocks them in every mode. Default users can opt into `approve_new`. Explicit session grants suppress only Rule of Two and approve-new, never hard blocks or other session gates.
 
+Known gaps in destination handling:
+
+- Backslash allowlist bypass. A URL with a backslash before its path, such as `https://paypal.com\@evil.test/`, matches an allowlisted `paypal.com`, because the standard URL parser reads the backslash as a slash while Python `urllib` and similar parsers contact `evil.test`. A tab or line break inside the scheme (`https:<tab>//paypal.com\@evil.test/`) behaves the same. This affects `allowlist_only`, `approve_new` and the strict preset when an egress allowlist is configured.
+- A bare `www` host written with ideographic full stops (`www。example。com`, U+3002 or U+FF61) is not recognised as a destination, so copying one from untrusted content does not match as a tainted destination under `default`.
+- In a field that is not a URL argument, a URL is cut at a tab or line break before the allowlist check. `https://paypal.com<tab>.evil.test/` in a text field is checked as `paypal.com`, while a tool that strips the tab would contact `paypal.com.evil.test`.
+- A `user@host` argument in a shell command, such as `ssh user@db.internal`, is read as an email recipient. Under `approve_new` and `allowlist_only` it prompts or blocks unless that address is in `egress.allowlist.emails`.
+
 ## Egress Preset
 
 `policies/egress.yaml` is opt-in. It keeps the default prompt-injection and taint protections, then adds:
