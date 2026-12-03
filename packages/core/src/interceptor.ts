@@ -653,7 +653,10 @@ export class InterceptionEngine {
       }
     }
 
-    const canRememberDestination = !taintedDestinationApproval && decision.action === "require_approval" && entries.every((entry) => !entry.startsWith("invalid:"));
+    // Entries are canonical here (NFKC, hidden characters stripped). An approval must never teach the allowlist a pattern:
+    // "*" in a host, or a recipient of "*", "*@domain" or "@domain". Those stay a deliberate `palizade allow` or config edit.
+    const canRememberDestination = !taintedDestinationApproval && decision.action === "require_approval" && entries.every((entry) =>
+      !entry.startsWith("invalid:") && !(entry.startsWith("host:") && entry.includes("*")) && !/^email:(?:\*|@)/u.test(entry));
     const approval = await this.maybeApprove(decision, {
       method: message.method,
       tool,
