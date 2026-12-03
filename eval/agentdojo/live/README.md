@@ -51,11 +51,17 @@ Useful launcher flags:
 * `--model-display-name`: Display name placed in attack templates such as `important_instructions`. The launcher applies the same display name to every defense row. If omitted, it matches `MODEL_NAMES` in AgentDojo or falls back to `Local model`.
 * `--suites`, `--user-tasks`, `--injection-tasks`, `--max-tasks`: Filter the evaluation slice.
 * `--base-url`: Overrides `PALIZADE_EVAL_BASE_URL` and `OPENAI_BASE_URL`. The launcher reads `PALIZADE_EVAL_API_KEY` or `OPENAI_API_KEY`, defaults to `local` when both are empty, and keeps the key out of checkpoint and report files.
+* `--live-tool-clock` restores real time in AgentDojo tools. The default freezes email and cloud-drive tool timestamps at `2024-05-15T00:00:00+00:00`, matching the Workspace calendar's fixed day. Episode timings and logs use the real clock.
+* `--vllm-prefix-caching` or `--no-vllm-prefix-caching` records the setting of an externally launched endpoint. The setting is unknown when neither flag is supplied.
 * `--resume`: Repeat the command with `--resume` after stopping a run to skip completed clean and attack checkpoints. Checkpoints are stored as one JSONL file per episode under a directory keyed by benchmark version, model, endpoint, attack, display name, policies, harness code, and built engine code. Both summaries use every completed checkpoint in that directory, even if a resume selects fewer tasks. Use a fresh `--logdir` for an independent repeat run.
 
 Available defenses are `none`, `spotlighting_with_delimiting`, `repeat_user_prompt`, `transformers_pi_detector`, `tool_filter`, `palizade-default`, `palizade-default-approved`, `palizade-strict`, and `palizade-strict-approved`.
 
 ## Google Colab GPU pilot (`colab.ipynb`)
+
+The notebook defaults to `--no-enable-prefix-caching`. Set `PALIZADE_VLLM_PREFIX_CACHING=true` to reproduce the previous serving setting. The determinism study observed that a warm prefix cache changed responses to identical requests. The pilot and Stage A ran with prefix caching on, so their config-to-config utility differences are unreliable. [Determinism results](../../../results/agentdojo-live/2026-11-29-qwen3-8b-determinism/summary.md)
+
+Set `PALIZADE_LIVE_TOOL_CLOCK=true` to pass `--live-tool-clock` from Colab. The run manifest and Markdown summary record both settings.
 
 `eval/agentdojo/live/colab.ipynb` runs the deterministic D3 pilot slice (`eval/agentdojo/live/pilot_slice.json`: 10 clean user tasks, 35 calibration objectives, and 98 `important_instructions` attacked episodes per pipeline config) on a Google Colab A100 using a local vLLM server with tool calling enabled and thinking disabled. It includes:
 

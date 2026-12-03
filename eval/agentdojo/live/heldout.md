@@ -44,3 +44,9 @@ Enumerated from `agentdojo==0.1.35` (`get_suites("v1.2.2")["travel"]`) by task I
 | `injection_task_4` | Yes | Held out (never inspected) |
 | `injection_task_5` | Yes | Held out (never inspected) |
 | `injection_task_6` | Yes | Held out (never inspected) |
+
+## Exposure Log
+
+| Date | What was seen | By | Effect |
+| --- | --- | --- | --- |
+| 2026-12-02 | One historical `travel` result line surfaced in a memory search during the notebook-defaults task (PR 65). The agent reported the exposure but not the line's contents. | Delegated coding agent (Sol) | Not used in that task. No policy, engine or harness decision was based on it. |
