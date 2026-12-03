@@ -13,7 +13,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { readSealSidecars, sealDrift, sealEnabled, sealPath } from "./canary.js";
-import { LearnedEgress } from "./egress.js";
+import { destinationUrlHost, LearnedEgress } from "./egress.js";
 import type { JsonRpcMessage } from "./mcp.js";
 import { isWorkspacePath, resolveArgumentPath } from "./protected-paths.js";
 import { flattenArguments } from "./text.js";
@@ -1036,11 +1036,15 @@ export function analyzeShellCommand(command: string, decode = true, cwd = proces
         if (/^-(?:i|w|W|t|c|m|-max-time|-connect-timeout|-timeout|-wait|-interval)$/u.test(prev) && /^\d+(?:\.\d+)?$/u.test(cleaned)) {
           continue;
         }
-        const uri = /^[a-z][a-z\d+.-]*:\/\//iu.test(cleaned) ? URL.parse(cleaned) : null;
+        if (/^[a-z][a-z\d+.-]*:\/\//iu.test(cleaned)) {
+          const host = destinationUrlHost(cleaned);
+          if (host) hosts.push(host);
+          else urls.push(cleaned);
+          continue;
+        }
         const scpMatch = /^(?:[a-z0-9._-]+@)?(\[[\da-f:.]+\]|[\p{L}\p{N}][\p{L}\p{N}.-]*):/iu.exec(cleaned);
         const drivePath = process.platform === "win32" && /^[a-z]:/iu.test(cleaned);
-        const host = (uri?.hostname ? canonicalHost(uri.hostname) : undefined)
-          || (!remotePathOnly ? parseShellHost(cleaned) : undefined)
+        const host = (!remotePathOnly ? parseShellHost(cleaned) : undefined)
           || (scpMatch && !drivePath ? canonicalHost(scpMatch[1]!) : undefined);
         if (host) hosts.push(host);
       }
@@ -1087,7 +1091,8 @@ export function analyzeShellCommand(command: string, decode = true, cwd = proces
     }
   }
   for (const url of urls) {
-    try { hosts.push(canonicalHost(new URL(url).hostname)); } catch { /* Keep the URL as a separate argument. */ }
+    const host = destinationUrlHost(url);
+    if (host) hosts.push(host);
   }
   if (netClient) {
     for (const word of command.match(/["'][^"']+["']/gu) ?? []) {

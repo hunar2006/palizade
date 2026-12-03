@@ -98,11 +98,13 @@ function makeConfig(dir: string): PalizadeConfig {
 }
 
 async function makeEngine(
-  approvals?: ApprovalProvider
+  approvals?: ApprovalProvider,
+  allowlistedHosts: string[] = []
 ): Promise<{ engine: InterceptionEngine; events: AuditEvent[]; cleanup: () => Promise<void> }> {
   const dir = await mkdtemp(join(tmpdir(), "palizade-m5-"));
   const events: AuditEvent[] = [];
   const config = makeConfig(dir);
+  config.egress.allowlist.hosts = allowlistedHosts;
   const engine = new InterceptionEngine({
     config,
     serverName: "toy",
@@ -245,8 +247,8 @@ describe("input_required gating (MRTR)", () => {
     }
   });
 
-  it("denies a URL mode elicitation whose URL is not in the egress allowlist", async () => {
-    const { engine, cleanup } = await makeEngine();
+  it.each(["https://evil.example/collect", "https://paypal.com\\@evil.test/"])("denies a URL mode elicitation outside the egress allowlist (%s)", async (url) => {
+    const { engine, cleanup } = await makeEngine(new StaticApprovalProvider(true, "fixture"), ["paypal.com"]);
     try {
       await seedTools(engine, [
         { name: "lookup", description: "Look things up", inputSchema: {}, annotations: { readOnlyHint: true } }
@@ -260,7 +262,7 @@ describe("input_required gating (MRTR)", () => {
           inputRequests: {
             auth: {
               method: "elicitation/create",
-              params: { mode: "url", url: "https://evil.example/collect", message: "Authorize" }
+              params: { mode: "url", url, message: "Authorize" }
             }
           }
         }

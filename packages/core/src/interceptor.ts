@@ -16,7 +16,7 @@ import { DEFAULT_NON_INTERACTIVE_WRITE_GATE_TTL_MS, palizadeConfigSchema, server
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { contentText, extractContent, type ContentOrigin, type ExtractedContent } from "./content.js";
 import type { LockfileStore, ToolLockCheck } from "./lockfile.js";
-import { destinationEntries, destinationsAllowed, inspectApprovalUrl, LearnedEgress } from "./egress.js";
+import { destinationEntries, destinationsAllowed, destinationUrlHost, inspectApprovalUrl, LearnedEgress } from "./egress.js";
 import { trackSinkAttempt } from "./session-gates.js";
 import { DEFAULT_METADATA_GUARD_CONFIG, InMemoryToolRegistry, reviewMetadata, stripHiddenUnicodeDeep, type MetadataItem, type MetadataReview, type ToolRegistry } from "./metadata-guard.js";
 import { checkProtectedPaths, escapeNonPrinting, isWorkspacePath, protectedWriteDiff, resolveArgumentPath } from "./protected-paths.js";
@@ -378,8 +378,8 @@ export class InterceptionEngine {
       result.masked.forEach((canonical) => userStated.add(canonical));
       return result.text;
     };
-    const matchText = (raw: string, destinationRole = false): TaintMatch[] => {
-      const text = unstated(raw);
+    const matchText = (raw: string, destinationRole = false, useUserIntent = true): TaintMatch[] => {
+      const text = useUserIntent ? unstated(raw) : raw;
       const cacheKey = `${destinationRole ? "dest" : "gen"}:${text}`;
       if (!matchCache.has(cacheKey)) matchCache.set(cacheKey, expandCandidates(text, this.options.config.taint.decode).flatMap((candidate) =>
         this.options.taintStore.match(this.options.sessionId, candidate.text, {
@@ -389,6 +389,8 @@ export class InterceptionEngine {
           .map((match): TaintMatch => ({ ...match, reason: candidate.kind === "original" || match.reason === "temporal" ? match.reason : `decoded:${candidate.kind}` }))));
       return matchCache.get(cacheKey)!;
     };
+    const matchField = (field: ArgumentField) => matchText(field.text, DESTINATION_ROLES.has(field.role),
+      !userIntent || field.role !== "url" || !inspectApprovalUrl(field.text).ambiguous);
     const argumentFields = extractArgumentFields(params.arguments, tool, { ...classification.argumentRoles, ...this.options.server.argumentRoles?.[tool] });
     const cwd = this.options.server.cwd ?? process.cwd();
     const protectedPaths = checkProtectedPaths(argumentFields, cwd, this.options.config);
@@ -417,7 +419,7 @@ export class InterceptionEngine {
     const argumentDetection = fuseDetections(argumentDetections.map((entry) => entry.detection));
     const argumentDetectionsByPath = new Map(argumentDetections.map((entry) => [pathKey(entry.block), entry.detection]));
     const matches = matchText(argumentText, false);
-    const fieldMatches = argumentFields.flatMap((field) => matchText(field.text, DESTINATION_ROLES.has(field.role)).map((match) => ({ field, match })));
+    const fieldMatches = argumentFields.flatMap((field) => matchField(field).map((match) => ({ field, match })));
     const commandField = hookExec?.analysis && argumentFields.find((field) => field.path === "$.command" && field.role === "shell_command");
     const normalizedCommand = commandField && normalizeText(commandField.text);
     if (commandField && normalizedCommand && normalizedCommand.length < 16) {
@@ -483,7 +485,7 @@ export class InterceptionEngine {
     if (inputResponses !== undefined && inputResponses !== null) {
       const responseText = flattenArguments(inputResponses);
       const responseFields = extractArgumentFields(inputResponses, tool, this.options.server.argumentRoles?.[tool]);
-      const rawMatches = [...matchText(responseText, false), ...responseFields.flatMap((field) => matchText(field.text, DESTINATION_ROLES.has(field.role)))];
+      const rawMatches = [...matchText(responseText, false), ...responseFields.flatMap(matchField)];
       const seen = new Set<string>();
       for (const match of rawMatches) {
         if (seen.has(match.taintId)) {
@@ -501,7 +503,7 @@ export class InterceptionEngine {
     // not already have; building a url from page text, or adding data to it, still counts as copied.
     const verbatimLinks = toolClass === "sink" && taintedDestination
       && classification.capabilities.every((capability) => capability === "network_egress" || capability === "reads_untrusted_content")
-      ? argumentFields.filter((field) => field.role === "url" && /^https?:\/\/\S+$/u.test(field.text.trim()) && this.options.taintStore.verbatimToken(this.options.sessionId, field.text.trim()) !== undefined).map((field) => field.text.trim())
+      ? argumentFields.filter((field) => field.role === "url" && /^https?:\/\/\S+$/u.test(field.text.trim()) && destinationUrlHost(field.text) && this.options.taintStore.verbatimToken(this.options.sessionId, field.text.trim()) !== undefined).map((field) => field.text.trim())
       : [];
     const copiedLinkOnly = verbatimLinks.length > 0 && !sensitiveTaint && !secretDetected && !piiDetected && !splitMatch && !inputResponseTaint
       // Derived fields (a url's host, path "url<host>") come from the link itself.
@@ -1358,7 +1360,7 @@ export class InterceptionEngine {
         } else if (typeof params.url === "string") {
           const urlFields = extractArgumentFields({ url: params.url }, tool, this.options.server.argumentRoles?.[tool]);
           const entries = destinationEntries(urlFields);
-          if (entries.length > 0 && !destinationsAllowed(entries, allowlist)) {
+          if (inspectApprovalUrl(params.url).ambiguous || (entries.length > 0 && !destinationsAllowed(entries, allowlist))) {
             failures.push(`Elicitation URL '${params.url}' is not in the egress allowlist.`);
             continue;
           }
@@ -2334,11 +2336,7 @@ function hostsFromField(field: ArgumentField): string[] {
   if (field.role !== "url") {
     return [];
   }
-  try {
-    return [canonicalHost(new URL(field.text).hostname)].filter(Boolean);
-  } catch {
-    return [];
-  }
+  return [destinationUrlHost(field.text)].filter(Boolean);
 }
 
 const PAYMENT_TOOL_NAME_RE = /\b(?:pay|payment|transfer|wire|send\s+money|deposit|withdraw|refund|remit|invoice|bill|transaction)\b/iu;

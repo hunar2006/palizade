@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { canonicalHost } from "@palizade/taint";
 import type { ArgumentField } from "./arguments.js";
-import { destinationsAllowed } from "./egress.js";
+import { destinationsAllowed, destinationUrlHost } from "./egress.js";
 import type { PalizadeConfig } from "./config.js";
 
 export function checkGitPush(tool: string, fields: ArgumentField[], cwd: string, allowlist: PalizadeConfig["egress"]["allowlist"]): { unapproved: boolean; destinations: string[] } {
@@ -20,11 +20,12 @@ export function checkGitPush(tool: string, fields: ArgumentField[], cwd: string,
     catch { return { unapproved: true, destinations: [] }; }
   }
   const destinations = urls.map((url) => {
-    try { return `host:${canonicalHost(new URL(url).hostname)}`; }
-    catch {
-      const ssh = /^(?:[^@\s]+@)?([^/:\s]+):[^\s]+$/u.exec(url);
-      return ssh ? `host:${canonicalHost(ssh[1]!)}` : `repository_destination:${url}`;
+    if (URL.parse(url) || /^[a-z][a-z\d+.-]*:\/\//iu.test(url)) {
+      const host = destinationUrlHost(url);
+      return host ? `host:${host}` : `invalid:${url}`;
     }
+    const ssh = /^(?:[^@\s]+@)?([^/:\s]+):[^\s]+$/u.exec(url);
+    return ssh ? `host:${canonicalHost(ssh[1]!)}` : `repository_destination:${url}`;
   });
   return { unapproved: !destinationsAllowed(destinations, allowlist), destinations };
 }

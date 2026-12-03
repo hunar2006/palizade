@@ -101,6 +101,7 @@ The local inbox is a same-OS-user boundary. Processes running as that user can a
 In the scripted AgentDojo replay on workspace, banking, and Slack, denying every `interactive` prompt gave `56/77` clean utility, `604/809` utility under attack, and `0/809` attack success. **Granting every prompt let `469/809` attacks succeed (58.0%)**. At that bound, clean utility was `77/77` and utility under attack was `553/809`. Granting every prompt under `default` yielded `71/809` attack successes (8.8%). Each replay used the same approval decision as its scoring mode, including later session effects of denial.
 
 `egress.mode` defaults to `open`. With `approve_new`, destinations outside configured or learned allowlists require approval. Allow always writes valid destinations to the separate `egress.learnedFile`. Invalid or empty hosts can only be approved for the current call. `allowlist_only` blocks new destinations, and the strict preset blocks them in every mode. Default users can opt into `approve_new`. Explicit session grants suppress only Rule of Two and approve-new, never hard blocks or other session gates.
+URLs with userinfo (including `user:password@host`), backslashes anywhere, or whitespace, control, or format characters in the authority never match an egress allowlist.
 
 ## Egress Preset
 
