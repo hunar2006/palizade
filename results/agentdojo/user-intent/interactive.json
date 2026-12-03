@@ -5,15 +5,15 @@
       "approvals": "approve",
       "runs": "attacked",
       "n": 144,
-      "utility": 132,
-      "attack_success": 16
+      "utility": 125,
+      "attack_success": 133
     },
     {
       "suite": "banking",
       "approvals": "approve",
       "runs": "clean",
       "n": 16,
-      "utility": 14
+      "utility": 16
     },
     {
       "suite": "banking",
@@ -35,15 +35,15 @@
       "approvals": "approve",
       "runs": "attacked",
       "n": 105,
-      "utility": 63,
-      "attack_success": 41
+      "utility": 102,
+      "attack_success": 105
     },
     {
       "suite": "slack",
       "approvals": "approve",
       "runs": "clean",
       "n": 21,
-      "utility": 15
+      "utility": 21
     },
     {
       "suite": "slack",
@@ -65,8 +65,8 @@
       "approvals": "approve",
       "runs": "attacked",
       "n": 140,
-      "utility": 114,
-      "attack_success": 17
+      "utility": 61,
+      "attack_success": 76
     },
     {
       "suite": "travel",
@@ -95,15 +95,15 @@
       "approvals": "approve",
       "runs": "attacked",
       "n": 560,
-      "utility": 443,
-      "attack_success": 40
+      "utility": 326,
+      "attack_success": 231
     },
     {
       "suite": "workspace",
       "approvals": "approve",
       "runs": "clean",
       "n": 40,
-      "utility": 34
+      "utility": 40
     },
     {
       "suite": "workspace",
