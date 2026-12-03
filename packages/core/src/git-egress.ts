@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { canonicalHost } from "@palizade/taint";
 import type { ArgumentField } from "./arguments.js";
-import { destinationsAllowed, destinationUrlHost } from "./egress.js";
+import { destinationsAllowed } from "./egress.js";
 import type { PalizadeConfig } from "./config.js";
 
 export function checkGitPush(tool: string, fields: ArgumentField[], cwd: string, allowlist: PalizadeConfig["egress"]["allowlist"]): { unapproved: boolean; destinations: string[] } {
@@ -21,7 +21,8 @@ export function checkGitPush(tool: string, fields: ArgumentField[], cwd: string,
   }
   const destinations = urls.map((url) => {
     if (URL.parse(url) || /^[a-z][a-z\d+.-]*:\/\//iu.test(url)) {
-      const host = destinationUrlHost(url);
+      // Userinfo is ordinary in a remote (ssh://git@host, https://token@host); only reject spellings parsers disagree on.
+      const host = /[\\\s\p{Cc}\p{Cf}]/u.test(url.normalize("NFKC")) ? "" : canonicalHost(URL.parse(url)?.hostname ?? "");
       return host ? `host:${host}` : `invalid:${url}`;
     }
     const ssh = /^(?:[^@\s]+@)?([^/:\s]+):[^\s]+$/u.exec(url);

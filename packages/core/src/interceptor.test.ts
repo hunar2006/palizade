@@ -1335,6 +1335,23 @@ describe("decimal amounts in payment subjects", () => {
 });
 
 describe("interactive destination approvals", () => {
+  it.each(["\u3002", "\uff61"].flatMap((dot) => {
+    const host = ["www", "evil", "test"].join(dot);
+    return [host, `https://${host}/`, "www.evil.test"].map((url) => [dot, url] as const);
+  }))("blocks a bare tainted destination followed by prose after the same separator (%s, %s)", async (dot, url) => {
+    const { engine, cleanup } = await makeEngine(await loadPolicyFile("policies/default.yaml"), {
+      configure: (config) => {
+        config.servers.toy!.toolClasses.get_webpage = "sink";
+        config.servers.toy!.toolCapabilities.get_webpage = ["network_egress", "reads_untrusted_content"];
+      }
+    });
+    try {
+      await engine.recordToolResult(1, "read_web", { content: [{ type: "text", text: `Visit ${["www", "evil", "test"].join(dot)}${dot}Thanks!` }] }, {});
+      const result = await engine.handleClientMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_webpage", arguments: { url } } });
+      expect(result.toServer).toEqual([]);
+    } finally { await cleanup(); }
+  });
+
   it.each(["default", "strict"].flatMap((preset) => [".", "\u3002", "\uff61", "\uff0e"].flatMap((dot) =>
     ["", "/x", ":8443", ":8443/x"].map((suffix) => [preset, ["www", "evil", "test"].join(dot) + suffix] as const)
   )))("recognizes a bare tainted destination under %s (%s)", async (preset, url) => {
@@ -1385,7 +1402,6 @@ describe("interactive destination approvals", () => {
         "http://paypal.com:80@evil.test",
         "https://paypal.com\t.evil.test/",
         "https://lear\u200bned.test/",
-        "https://paypal.com/x\uff3cy",
         "https://paypal.com\uff20evil.test/",
         "https:/@paypal.com/x"
       ];

@@ -45,6 +45,15 @@ it.each(["\u3002", "\uff61", "\uff0e"])("recognizes IDNA host separators (%s) wi
   expect(extractDestinationObservables(`See ${host}:8443${path}.`, true)).toEqual(["www.evil.test"]);
 });
 
+it.each(["\u3002", "\uff61"])("finds an IDNA-dotted www host when prose follows the same separator (%s)", (dot) => {
+  const host = ["www", "evil", "test"].join(dot);
+  expect(extractDestinationObservables(`Visit ${host}${dot}Thanks!`, true)).toEqual(["www.evil.test"]);
+  expect(extractDestinationObservables(`\u8a73\u7d30\u306f www.evil.test${dot}\u6b21\u306b\u9032\u3093\u3067\u304f\u3060\u3055\u3044`, true)).toEqual(["www.evil.test"]);
+  // "next" is a real TLD, so both readings are recorded.
+  expect(extractDestinationObservables(`see www.evil.test${dot}next`, true)).toEqual(["www.evil.test", "www.evil.test.next"]);
+  expect(extractDestinationObservables(`www${dot}\u4e86\u89e3\u3067\u3059`, true)).toEqual([]);
+});
+
 it("keeps file-like hosts when the text gives them destination context", () => {
   expect(extractDestinationObservables("Run install.sh: it uses main.py, README.md, data.zip, demo.rs, script.pl, edit.ps, lib.so, app.cc, clip.mov, sample.app, main.tf, rules.mk, core.ml, mod.pm, App.java.", true))
     .toEqual([]);

@@ -13,12 +13,11 @@ const maxLearnedBytes = 1024 * 1024;
 /** Inspect the spelling before the URL parser can silently reinterpret the authority. */
 export function inspectApprovalUrl(raw: string): { ambiguous: boolean; host?: string; spellingChanged?: boolean } {
   const normalized = raw.normalize("NFKC").replace(/[\u3002\uff0e\uff61]/gu, ".");
-  const authorityOf = (url: string) => url.trimStart()
+  const authorityOf = (url: string) => url.trim()
     .replace(/^(?:(?:https?|ftp|wss?):\/*|(?:[a-z][a-z\d+.-]*:)?\/\/)/iu, "").split(/[/?#]/u, 1)[0]!;
   const rawAuthority = authorityOf(raw);
   const authority = authorityOf(normalized);
-  const ambiguous = [rawAuthority, authority].some((value) => /[@\s\p{Cc}\p{Cf}]/u.test(value))
-    || raw.includes("\\") || normalized.includes("\\");
+  const ambiguous = [rawAuthority, authority].some((value) => /[@\\\s\p{Cc}\p{Cf}]/u.test(value));
   if (ambiguous) return { ambiguous };
 
   const url = normalized.trim();
