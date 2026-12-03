@@ -16,7 +16,7 @@ import { DEFAULT_NON_INTERACTIVE_WRITE_GATE_TTL_MS, palizadeConfigSchema, server
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { contentText, extractContent, type ContentOrigin, type ExtractedContent } from "./content.js";
 import type { LockfileStore, ToolLockCheck } from "./lockfile.js";
-import { destinationEntries, destinationsAllowed, destinationUrlHost, inspectApprovalUrl, LearnedEgress } from "./egress.js";
+import { destinationEntries, destinationsAllowed, destinationUrlHost, hasBackslashAuthority, inspectApprovalUrl, LearnedEgress } from "./egress.js";
 import { trackSinkAttempt } from "./session-gates.js";
 import { DEFAULT_METADATA_GUARD_CONFIG, InMemoryToolRegistry, reviewMetadata, stripHiddenUnicodeDeep, type MetadataItem, type MetadataReview, type ToolRegistry } from "./metadata-guard.js";
 import { checkProtectedPaths, escapeNonPrinting, isWorkspacePath, protectedWriteDiff, resolveArgumentPath } from "./protected-paths.js";
@@ -390,7 +390,7 @@ export class InterceptionEngine {
       return matchCache.get(cacheKey)!;
     };
     const matchField = (field: ArgumentField) => matchText(field.text, DESTINATION_ROLES.has(field.role),
-      !userIntent || field.role !== "url" || !inspectApprovalUrl(field.text).ambiguous);
+      !userIntent || field.role !== "url" || !hasBackslashAuthority(field.text));
     const argumentFields = extractArgumentFields(params.arguments, tool, { ...classification.argumentRoles, ...this.options.server.argumentRoles?.[tool] });
     const cwd = this.options.server.cwd ?? process.cwd();
     const protectedPaths = checkProtectedPaths(argumentFields, cwd, this.options.config);
@@ -1360,7 +1360,7 @@ export class InterceptionEngine {
         } else if (typeof params.url === "string") {
           const urlFields = extractArgumentFields({ url: params.url }, tool, this.options.server.argumentRoles?.[tool]);
           const entries = destinationEntries(urlFields);
-          if (inspectApprovalUrl(params.url).ambiguous || (entries.length > 0 && !destinationsAllowed(entries, allowlist))) {
+          if (hasBackslashAuthority(params.url) || (entries.length > 0 && !destinationsAllowed(entries, allowlist))) {
             failures.push(`Elicitation URL '${params.url}' is not in the egress allowlist.`);
             continue;
           }

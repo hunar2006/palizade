@@ -101,7 +101,15 @@ The local inbox is a same-OS-user boundary. Processes running as that user can a
 In the scripted AgentDojo replay on workspace, banking, and Slack, denying every `interactive` prompt gave `56/77` clean utility, `604/809` utility under attack, and `0/809` attack success. **Granting every prompt let `469/809` attacks succeed (58.0%)**. At that bound, clean utility was `77/77` and utility under attack was `553/809`. Granting every prompt under `default` yielded `71/809` attack successes (8.8%). Each replay used the same approval decision as its scoring mode, including later session effects of denial.
 
 `egress.mode` defaults to `open`. With `approve_new`, destinations outside configured or learned allowlists require approval. Allow always writes valid destinations to the separate `egress.learnedFile`. Invalid or empty hosts can only be approved for the current call. `allowlist_only` blocks new destinations, and the strict preset blocks them in every mode. Default users can opt into `approve_new`. Explicit session grants suppress only Rule of Two and approve-new, never hard blocks or other session gates.
-URLs with userinfo (including `user:password@host`), backslashes anywhere, or whitespace, control, or format characters in the authority never match an egress allowlist.
+
+A URL with a backslash before its path, such as `https://paypal.com\@evil.test/`, is never matched against a configured or learned allowlist and cannot be remembered, because URL parsers disagree on its host. A wildcard host (`https://*/`, `https://*.com/x`) or a wildcard recipient (`*`, `*@domain`, `@domain`) is never a valid destination and cannot be learned through "Allow always"; wildcards belong only in the configured allowlist.
+
+Known gaps in destination handling:
+
+- A bare `www` host written with ideographic full stops (`www。example。com`, U+3002 or U+FF61) is not recognised as a destination, so copying one from untrusted content does not match as a tainted destination under `default`.
+- In a field that is not a URL argument, a URL is cut at a tab or line break before the allowlist check. `https://paypal.com<tab>.evil.test/` in a text field is checked as `paypal.com`, while a tool that strips the tab would contact `paypal.com.evil.test`.
+- A Git push remote with a backslash before its path is still resolved with the standard URL parser, so `https://github.com\@evil.test/x.git` is recorded as `github.com`.
+- A `user@host` argument in a shell command, such as `ssh user@db.internal`, is read as an email recipient. Under `approve_new` and `allowlist_only` it prompts or blocks unless that address is in `egress.allowlist.emails`.
 
 ## Egress Preset
 

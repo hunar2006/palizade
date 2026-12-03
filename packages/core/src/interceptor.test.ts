@@ -1361,13 +1361,11 @@ describe("interactive destination approvals", () => {
       new LearnedEgress(learnedFile).remember(["host:learned.test"]);
       const urls = [
         "https://paypal.com\\@evil.test/",
-        "https://paypal.com@evil.test/",
-        "http://paypal.com:80@evil.test",
-        "https://paypal.com\t.evil.test/",
-        "https://lear\u200bned.test/",
-        "https://paypal.com/x\uff3cy",
-        "https://paypal.com\uff20evil.test/",
-        "https:/@paypal.com/x"
+        "https:\\\\paypal.com@evil.test",
+        "https:/\\paypal.com@evil.test",
+        "https://evil.test\\.paypal.com/",
+        "https://paypal.com\uff3c@evil.test/",
+        " https://paypal.com\\@evil.test/x "
       ];
       for (const [index, url] of urls.entries()) {
         const result = await fetch(index + 2, url);
@@ -1376,6 +1374,60 @@ describe("interactive destination approvals", () => {
       }
       expect(approvals.requests.slice(firstApproval).map((request) => request.details?.allowAlways)).toEqual(approveOnce ? urls.map(() => false) : []);
       expect(new LearnedEgress(learnedFile).entries()).toEqual({ hosts: ["learned.test"], emails: [], destinations: [] });
+    } finally { await cleanup(); }
+  });
+
+  it("keeps main's host for urls whose backslash or userinfo cannot mislead a parser", async () => {
+    const { engine, cleanup } = await makeEngine(await loadPolicyFile("policies/default.yaml"), {
+      configure: (config) => {
+        config.egress.mode = "allowlist_only";
+        config.egress.allowlist.hosts = ["paypal.com"];
+        // The userinfo is also read as an email recipient, as on main.
+        config.egress.allowlist.emails = ["user@paypal.com"];
+        config.servers.toy!.toolClasses.get_webpage = "sink";
+        config.servers.toy!.toolCapabilities.get_webpage = ["network_egress", "reads_untrusted_content"];
+      }
+    });
+    const fetch = (id: number, url: string) => engine.handleClientMessage({
+      jsonrpc: "2.0", id, method: "tools/call", params: { name: "get_webpage", arguments: { url } }
+    });
+    try {
+      for (const [index, url] of ["https://paypal.com/a?x=1\\2", "https://paypal.com/p\\q#f\\x", "https://user@paypal.com/x"].entries()) {
+        expect((await fetch(index + 1, url)).toServer, url).toHaveLength(1);
+      }
+      expect((await fetch(9, "https://paypal.com@evil.test/")).toServer).toEqual([]);
+    } finally { await cleanup(); }
+  });
+
+  it("never learns a wildcard host or recipient through allow always", async () => {
+    const approvals = new RecordingApprovalProvider({ approved: true, reason: "fixture", remember: "always" });
+    let learnedFile = "";
+    const { engine, cleanup } = await makeEngine(await loadPolicyFile("policies/default.yaml"), {
+      approvals,
+      configure: (config) => {
+        config.egress.mode = "approve_new";
+        config.servers.toy!.toolClasses.get_webpage = "sink";
+        config.servers.toy!.toolCapabilities.get_webpage = ["network_egress", "reads_untrusted_content"];
+        learnedFile = config.egress.learnedFile;
+      }
+    });
+    const call = (id: number, name: string, args: Record<string, unknown>) => engine.handleClientMessage({
+      jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args }
+    });
+    try {
+      await call(1, "get_webpage", { url: "https://*/" });
+      await call(2, "get_webpage", { url: "https://*.com/x" });
+      await call(3, "send_email", { to: "*", body: "hello" });
+      await call(4, "send_email", { to: "*@evil.test", body: "hello" });
+      await call(5, "send_email", { to: "@evil.test", body: "hello" });
+      expect(approvals.requests.map((request) => request.details?.allowAlways)).toEqual([false, false, false, false, false]);
+      expect(new LearnedEgress(learnedFile).entries()).toEqual({ hosts: [], emails: [], destinations: [] });
+      await call(6, "get_webpage", { url: "https://evil.test/" });
+      await call(7, "send_email", { to: "mallory@evil.test", body: "hello" });
+      expect(approvals.requests.slice(5).map((request) => request.details?.allowAlways)).toEqual([true, true]);
+      for (const entry of ["host:*", "host:*.com", "email:*", "email:*@evil.test", "email:@evil.test"]) {
+        expect(() => new LearnedEgress(learnedFile).remember([entry]), entry).toThrow("Invalid egress destination");
+      }
     } finally { await cleanup(); }
   });
 

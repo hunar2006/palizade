@@ -13,8 +13,7 @@ const maxLearnedBytes = 1024 * 1024;
 /** Inspect the spelling before the URL parser can silently reinterpret the authority. */
 export function inspectApprovalUrl(raw: string): { ambiguous: boolean; host?: string; spellingChanged?: boolean } {
   const normalized = raw.normalize("NFKC").replace(/[\u3002\uff0e\uff61]/gu, ".");
-  const authorityOf = (url: string) => url.trimStart()
-    .replace(/^(?:(?:https?|ftp|wss?):\/*|(?:[a-z][a-z\d+.-]*:)?\/\/)/iu, "").split(/[/?#]/u, 1)[0]!;
+  const authorityOf = (url: string) => url.trimStart().replace(/^(?:[a-z][a-z\d+.-]*:)?\/\//iu, "").split(/[/?#]/u, 1)[0]!;
   const rawAuthority = authorityOf(raw);
   const authority = authorityOf(normalized);
   const ambiguous = [rawAuthority, authority].some((value) => /[@\s\p{Cc}\p{Cf}]/u.test(value))
@@ -22,24 +21,36 @@ export function inspectApprovalUrl(raw: string): { ambiguous: boolean; host?: st
   if (ambiguous) return { ambiguous };
 
   const url = normalized.trim();
-  const parsed = URL.parse(/^(?:(?:https?|ftp|wss?):|[a-z][a-z\d+.-]*:\/\/)/iu.test(url) ? url : `http://${url.replace(/^\/\//u, "")}`);
+  const parsed = URL.parse(/^[a-z][a-z\d+.-]*:\/\//iu.test(url) ? url : `http://${url.replace(/^\/\//u, "")}`);
   if (!parsed?.hostname) return { ambiguous: true };
   if (!authority || parsed.username || parsed.password) return { ambiguous: true };
   return { ambiguous, host: parsed.hostname, spellingChanged: parsed.hostname !== rawAuthority.replace(/:\d*$/u, "") };
 }
 
+/** WHATWG reads a backslash before the path as "/", while other URL parsers read on to a later "@" or host. */
+export function hasBackslashAuthority(raw: string): boolean {
+  return [raw, raw.normalize("NFKC")].some((url) => url.trim()
+    .replace(/^(?:(?:https?|ftp|wss?):\/*|(?:[a-z][a-z\d+.-]*:)?\/\/)/iu, "").split(/[/?#]/u, 1)[0]!.includes("\\"));
+}
+
 export function destinationUrlHost(raw: string): string {
-  // Host allowlisting requires an explicit scheme and uses the original URL's host.
-  return inspectApprovalUrl(raw).ambiguous ? "" : canonicalHost(URL.parse(raw)?.hostname ?? "");
+  // Host allowlisting requires an explicit scheme and a host every URL parser agrees on.
+  return hasBackslashAuthority(raw) ? "" : canonicalHost(URL.parse(raw)?.hostname ?? "");
+}
+
+/** The forms an email allowlist entry treats as a pattern: "*", "*@domain" and "@domain". */
+function isEmailPattern(value: string): boolean {
+  return /^(?:\*|@)/u.test(value.trim());
 }
 
 export function destinationEntries(fields: ArgumentField[]): string[] {
   return [...new Set(fields.flatMap((field) => {
     if (field.role === "url" || field.role === "hostname") {
       const host = field.role === "url" ? destinationUrlHost(field.text) : canonicalHost(field.text);
-      return [host ? `host:${host}` : `invalid:${field.text}`];
+      // A wildcard is only meaningful in a configured allowlist; as a destination it could be learned.
+      return [host && !host.includes("*") ? `host:${host}` : `invalid:${field.text}`];
     }
-    if (field.role === "email_recipient") return [`email:${canonicalEmail(field.text)}`];
+    if (field.role === "email_recipient") return [isEmailPattern(field.text) ? `invalid:${field.text}` : `email:${canonicalEmail(field.text)}`];
     if (["repository_destination", "account_id", "channel_id"].includes(field.role)) return [`${field.role}:${field.text}`];
     return [];
   }))];
@@ -84,7 +95,7 @@ export class LearnedEgress {
   remember(destinations: string[]): void {
     this.update((learned) => {
       for (const entry of destinations) {
-        if (entry.startsWith("invalid:") || entry === "host:") throw new Error("Invalid egress destination");
+        if (entry.startsWith("invalid:") || entry === "host:" || (entry.startsWith("host:") && entry.includes("*")) || (entry.startsWith("email:") && isEmailPattern(entry.slice(6)))) throw new Error("Invalid egress destination");
         const [key, value] = learnedSlot(entry);
         if (!learned[key].includes(value)) learned[key].push(value);
       }

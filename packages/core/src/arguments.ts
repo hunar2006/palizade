@@ -1,5 +1,5 @@
 import { trimMatchedUrl } from "@palizade/taint";
-import { destinationUrlHost, inspectApprovalUrl } from "./egress.js";
+import { destinationUrlHost, hasBackslashAuthority } from "./egress.js";
 import { isDataBearingKey } from "./text.js";
 export type ArgumentRole =
   | "url"
@@ -38,9 +38,9 @@ export function extractArgumentFields(value: unknown, tool = "", mappings: Recor
     const path = field.path.replace(/\[\d+\]/gu, "[*]");
     field.role = mappings[field.path] ?? mappings[path] ?? mappings[field.path.slice(2)] ?? mappings[path.slice(2)] ?? builtins[path.slice(2).replace(/\[\*\]$/u, "")] ?? field.role;
   }
-  // A URL truncated at whitespace must not contribute a host if the full field is ambiguous.
+  // A URL cut short at whitespace must not contribute a host if the whole field has a backslash authority.
   return fields.filter(({ role, sourceField }) => sourceField?.role !== "url"
-    || (role !== "url" && role !== "hostname") || !inspectApprovalUrl(sourceField.text).ambiguous);
+    || (role !== "url" && role !== "hostname") || !hasBackslashAuthority(sourceField.text));
 }
 
 export function argumentRolesSummary(fields: ArgumentField[]): string[] {
