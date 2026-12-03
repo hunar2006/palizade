@@ -55,6 +55,12 @@ function visit(value: unknown, path: string, fields: ArgumentField[]): void {
     for (const url of value.matchAll(URL_RE)) {
       const cleanedUrl = trimMatchedUrl(url[0]);
       fields.push({ path: `${path}<url:${url.index ?? 0}>`, role: "url", text: cleanedUrl, sourceField });
+      // Some URL parsers drop tab, CR and LF, so a host cut off there can continue on the far side.
+      const tail = /^[^/?#]*$/u.test(url[0].replace(/^https?:\/\//iu, ""))
+        ? /^[\t\r\n]+(\S+)/u.exec(value.slice((url.index ?? 0) + url[0].length)) : null;
+      if (tail && !/^[a-z][a-z\d+.-]*:\/\//iu.test(tail[1]!) && /^[.@:-]|[./@]/u.test(tail[1]!.replace(/[.,;:!?]+$/u, ""))) {
+        fields.push({ path: `${path}<url:${url.index ?? 0}+>`, role: "url", text: url[0] + tail[0], sourceField });
+      }
       const host = destinationUrlHost(cleanedUrl);
       if (host) fields.push({ path: `${path}<host:${url.index ?? 0}>`, role: "hostname", text: host, sourceField });
       const search = URL.parse(cleanedUrl)?.search;

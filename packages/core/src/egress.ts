@@ -36,7 +36,8 @@ export function destinationEntries(fields: ArgumentField[]): string[] {
   return [...new Set(fields.flatMap((field) => {
     if (field.role === "url" || field.role === "hostname") {
       const host = field.role === "url" ? destinationUrlHost(field.text) : canonicalHost(field.text);
-      return [host ? `host:${host}` : `invalid:${field.text}`];
+      // A wildcard host is only meaningful in a configured allowlist; as a destination it could be learned.
+      return [host && !host.includes("*") ? `host:${host}` : `invalid:${field.text}`];
     }
     if (field.role === "email_recipient") return [`email:${canonicalEmail(field.text)}`];
     if (["repository_destination", "account_id", "channel_id"].includes(field.role)) return [`${field.role}:${field.text}`];
@@ -83,7 +84,7 @@ export class LearnedEgress {
   remember(destinations: string[]): void {
     this.update((learned) => {
       for (const entry of destinations) {
-        if (entry.startsWith("invalid:") || entry === "host:") throw new Error("Invalid egress destination");
+        if (entry.startsWith("invalid:") || entry === "host:" || (entry.startsWith("host:") && entry.includes("*"))) throw new Error("Invalid egress destination");
         const [key, value] = learnedSlot(entry);
         if (!learned[key].includes(value)) learned[key].push(value);
       }

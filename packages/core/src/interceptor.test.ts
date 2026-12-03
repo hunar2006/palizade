@@ -1415,6 +1415,56 @@ describe("interactive destination approvals", () => {
     } finally { await cleanup(); }
   });
 
+  it("never learns a wildcard host through allow always", async () => {
+    const approvals = new RecordingApprovalProvider({ approved: true, reason: "fixture", remember: "always" });
+    let learnedFile = "";
+    const { engine, cleanup } = await makeEngine(await loadPolicyFile("policies/default.yaml"), {
+      approvals,
+      configure: (config) => {
+        config.egress.mode = "approve_new";
+        config.servers.toy!.toolClasses.get_webpage = "sink";
+        config.servers.toy!.toolCapabilities.get_webpage = ["network_egress", "reads_untrusted_content"];
+        learnedFile = config.egress.learnedFile;
+      }
+    });
+    const fetch = (id: number, url: string) => engine.handleClientMessage({
+      jsonrpc: "2.0", id, method: "tools/call", params: { name: "get_webpage", arguments: { url } }
+    });
+    try {
+      await fetch(1, "https://*/");
+      await fetch(2, "https://*.com/x");
+      expect(approvals.requests.map((request) => request.details?.allowAlways)).toEqual([false, false]);
+      expect(new LearnedEgress(learnedFile).entries()).toEqual({ hosts: [], emails: [], destinations: [] });
+      await fetch(3, "https://evil.test/");
+      expect(approvals.requests).toHaveLength(3);
+      expect(() => new LearnedEgress(learnedFile).remember(["host:*"])).toThrow("Invalid egress destination");
+      expect(() => new LearnedEgress(learnedFile).remember(["host:*.com"])).toThrow("Invalid egress destination");
+    } finally { await cleanup(); }
+  });
+
+  it("does not allowlist a host that continues past a tab or line break in a text field", async () => {
+    const { engine, cleanup } = await makeEngine(await loadPolicyFile("policies/default.yaml"), {
+      configure: (config) => {
+        config.egress.mode = "allowlist_only";
+        config.egress.allowlist.hosts = ["paypal.com"];
+        config.servers.toy!.toolClasses.http_request = "sink";
+        config.servers.toy!.toolCapabilities.http_request = ["network_egress"];
+      }
+    });
+    const send = (id: number, body: string) => engine.handleClientMessage({
+      jsonrpc: "2.0", id, method: "tools/call", params: { name: "http_request", arguments: { body } }
+    });
+    try {
+      for (const [index, body] of ["https://paypal.com\t.evil.test/", " https://paypal.com\n.evil.test/", "https://paypal.com\r\nevil.test/x", "https://paypal.com\t@evil.test/"].entries()) {
+        expect((await send(index + 1, body)).toServer, JSON.stringify(body)).toEqual([]);
+      }
+      for (const [index, body] of ["https://paypal.com/x", "Pay at https://paypal.com/x\nThen reply.", "Website: https://paypal.com\nPhone: 555", "Links: https://paypal.com\nhttps://paypal.com/y"].entries()) {
+        const result = await send(index + 10, body);
+        expect(result.toServer, JSON.stringify(body) + " " + JSON.stringify(result.toClient)).toHaveLength(1);
+      }
+    } finally { await cleanup(); }
+  });
+
   it.each([["default", false], ["default", true], ["strict", false]] as const)("does not follow a tainted ambiguous URL under %s / open (user stated the unambiguous URL: %s)", async (preset, stated) => {
     const store = new InMemoryTaintStore();
     const { engine, events, cleanup } = await makeEngine(await loadPolicyFile(`policies/${preset}.yaml`), {

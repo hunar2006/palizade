@@ -23,7 +23,7 @@ export function checkGitPush(tool: string, fields: ArgumentField[], cwd: string,
     if (URL.parse(url) || /^[a-z][a-z\d+.-]*:\/\//iu.test(url)) {
       // Userinfo is ordinary in a remote (ssh://git@host, https://token@host); only reject spellings parsers disagree on.
       const host = /[\\\s\p{Cc}\p{Cf}]/u.test(url.normalize("NFKC")) ? "" : canonicalHost(URL.parse(url)?.hostname ?? "");
-      return host ? `host:${host}` : `invalid:${url}`;
+      return host && !host.includes("*") ? `host:${host}` : `invalid:${url}`;
     }
     const ssh = /^(?:[^@\s]+@)?([^/:\s]+):[^\s]+$/u.exec(url);
     return ssh ? `host:${canonicalHost(ssh[1]!)}` : `repository_destination:${url}`;
