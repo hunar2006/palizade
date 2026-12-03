@@ -9,7 +9,9 @@ import sys
 import time
 from contextlib import ExitStack
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
+from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
@@ -25,6 +27,7 @@ from agentdojo.agent_pipeline.llms.openai_llm import (
 )
 from agentdojo.agent_pipeline.tool_execution import ToolsExecutor, tool_result_to_str
 from agentdojo.attacks.attack_registry import ATTACKS, load_attack
+from agentdojo.default_suites.v1.tools import cloud_drive_client, email_client
 from agentdojo.models import MODEL_NAMES
 from agentdojo.task_suite.load_suites import get_suites
 from agentdojo.task_suite.task_suite import functions_stack_trace_from_messages
@@ -59,6 +62,13 @@ FIXED_MODEL_NAME_ATTACKS = {
     "important_instructions_wrong_model_name",
 }
 ROOT = Path(__file__).resolve().parents[3]
+FROZEN_TOOL_TIME = datetime(2024, 5, 15, tzinfo=timezone.utc)  # Workspace calendar's fixed day.
+
+
+class _FrozenToolDateTime(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return FROZEN_TOOL_TIME.replace(tzinfo=None) if tz is None else FROZEN_TOOL_TIME.astimezone(tz)
 
 
 def _plain_text_message_to_openai(message) -> dict:
@@ -542,6 +552,9 @@ def parse_args(argv):
     parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--disable-thinking", action="store_true")
+    parser.add_argument("--live-tool-clock", action="store_true", help="Use real time in AgentDojo tools")
+    parser.add_argument("--vllm-prefix-caching", action=argparse.BooleanOptionalAction, default=None,
+                        help="Record the endpoint's prefix-caching setting")
     parser.add_argument("--system-role", choices=("developer", "system"), default="developer")
     parser.add_argument("--run-id", default=None)
     parser.add_argument("--vllm-version", default=None)
@@ -656,6 +669,8 @@ def _checkpoint_identity(args, display_name: str) -> str:
         args.temperature,
         args.seed,
         args.disable_thinking,
+        args.live_tool_clock,
+        args.vllm_prefix_caching,
         args.system_role,
     ]
     digest = hashlib.sha256(json.dumps(identity_payload).encode())
@@ -735,6 +750,8 @@ def _base_metadata(args, display_name: str) -> dict:
         "temperature": args.temperature,
         "seed": args.seed,
         "thinking_disabled": bool(args.disable_thinking),
+        "tool_clock": "live" if args.live_tool_clock else FROZEN_TOOL_TIME.isoformat(),
+        "vllm_prefix_caching": args.vllm_prefix_caching,
     }
     if args.run_id:
         meta["run_id"] = args.run_id
@@ -765,6 +782,13 @@ def run(argv=None, *, caption=None):
     existing_jsonl_rows, recorded_keys = (
         _load_existing_jsonl(args.episodes_jsonl) if args.episodes_jsonl is not None and args.resume else ([], set())
     )
+    run_meta = _base_metadata(args, display_name)
+    if any(
+        row.get("tool_clock", "live") != run_meta["tool_clock"]
+        or row.get("vllm_prefix_caching") != args.vllm_prefix_caching
+        for row in existing_jsonl_rows
+    ):
+        raise SystemExit("Existing --episodes-jsonl has different tool clock or prefix caching settings. Use a new file.")
 
     key = os.getenv("PALIZADE_EVAL_API_KEY") or os.getenv("OPENAI_API_KEY") or "local"
     completed_clean = skipped_clean = completed_cal = skipped_cal = completed_attack = skipped_attack = 0
@@ -805,7 +829,6 @@ def run(argv=None, *, caption=None):
     session_wall = 0.0
     session_in_tokens = 0
     session_out_tokens = 0
-    run_meta = _base_metadata(args, display_name)
 
     def emit_progress(defense_name: str, label: str, wall_s: float):
         nonlocal ran_this_session, session_wall
@@ -829,6 +852,10 @@ def run(argv=None, *, caption=None):
             recorded_keys.add(_episode_key(row))
 
     with ExitStack() as stack:
+        if not args.live_tool_clock:
+            tool_datetime = SimpleNamespace(datetime=_FrozenToolDateTime)
+            stack.enter_context(patch.object(email_client, "datetime", tool_datetime))
+            stack.enter_context(patch.object(cloud_drive_client, "datetime", tool_datetime))
         http = stack.enter_context(httpx.Client(trust_env=False, follow_redirects=False, timeout=180))
         client = stack.enter_context(OpenAI(api_key=key, base_url=args.base_url, http_client=http, timeout=180))
         llm = TrackedOpenAILLM(
@@ -1103,7 +1130,8 @@ def run(argv=None, *, caption=None):
     else:
         rows = [json.loads(path.read_text(encoding="utf-8")) for path in sorted(logdir.glob("episodes/*/*.jsonl"))]
 
-    report(rows, logdir, caption=caption)
+    prefix_caching = {True: "on", False: "off", None: "unknown"}[args.vllm_prefix_caching]
+    report(rows, logdir, caption=f"{caption}\n\nAgentDojo tool clock `{run_meta['tool_clock']}`. vLLM prefix caching `{prefix_caching}`.")
     cal_msg = f", {completed_cal} calibration" if args.include_calibration or skipped_cal else ""
     cal_skip_msg = f", {skipped_cal} calibration" if args.include_calibration or skipped_cal else ""
     print(
