@@ -347,6 +347,44 @@ rules:
       expect(approvals.requests).toHaveLength(1);
     } finally { await cleanup(); }
   });
+  it.each([
+    ["host", { url: "https://*/" }],
+    ["host", { url: "https://*.com/x" }],
+    ["host", { url: "https://%2A/" }],
+    ["host", { url: "https://\uff0a.com/x" }],
+    ["recipient", { to: "*" }],
+    ["recipient", { to: "*@evil.test" }],
+    ["recipient", { to: "@evil.test" }],
+    ["recipient", { to: "\uff0a@evil.test" }],
+    ["recipient", { to: "\uff20evil.test" }],
+    ["recipient", { to: "\ufe6b@evil.test" }],
+    ["recipient", { to: "\u200b*@evil.test" }],
+    ["recipient", { to: "\u00ad@evil.test" }],
+    ["recipient", { to: " *@evil.test" }]
+  ] as const)("approves a wildcard %s once without offering or learning it (%j)", async (_kind, args) => {
+    const approvals = new RecordingApprovalProvider({ approved: true, reason: "remember", remember: "always" });
+    let learned = "";
+    const { engine, cleanup } = await makeEngine(await loadPolicyFile("policies/default.yaml"), { approvals, configure: (config) => { config.egress.mode = "approve_new"; learned = config.egress.learnedFile; } });
+    const send = (id: number, value: Record<string, string>) => engine.handleClientMessage({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "send_email", arguments: value } });
+    try {
+      expect((await send(40, args)).toServer).toHaveLength(1);
+      expect(approvals.requests.map((request) => request.details?.allowAlways)).toEqual([false]);
+      expect(new LearnedEgress(learned).entries()).toEqual({ hosts: [], emails: [], destinations: [] });
+      expect((await send(41, { url: "https://evil.test/", to: "mallory@evil.test" })).toServer).toHaveLength(1);
+      expect(approvals.requests.map((request) => request.details?.allowAlways)).toEqual([false, true]);
+    } finally { await cleanup(); }
+  });
+  it("still lets palizade allow add wildcard entries that then match", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "palizade-learned-"));
+    try {
+      const learned = new LearnedEgress(join(dir, "palizade.allow.yaml"));
+      learned.remember(["host:*.example.com", "email:*@example.com"]);
+      const allowlist = learned.allowlist({ hosts: [], emails: [], destinations: [] });
+      expect(allowlist).toEqual({ hosts: ["*.example.com"], emails: ["*@example.com"], destinations: [] });
+      expect(destinationsAllowed(["host:api.example.com", "email:bob@example.com"], allowlist)).toBe(true);
+      expect(destinationsAllowed(["host:example.org"], allowlist)).toBe(false);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
   it("blocks a new host in allowlist-only mode and permits a configured host", async () => {
     const { engine, cleanup } = await makeEngine(policy, { configure: (config) => { config.egress.mode = "allowlist_only"; config.egress.allowlist.hosts = ["known.test"]; } });
     try {
