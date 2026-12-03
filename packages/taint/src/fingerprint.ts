@@ -11,8 +11,12 @@ const URL_RE = /\bhttps?:\/\/[^\s<>"')]+/giu;
 const EMAIL_RE = /(?<![A-Z0-9._%+-])[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/giu;
 const BASE64_RE = /\b[A-Za-z0-9+/]{40,}={0,2}\b/gu;
 const HEX_RE = /\b[a-fA-F0-9]{48,}\b/gu;
-const HOSTNAME = String.raw`(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+([\p{L}][\p{L}\p{M}]{1,23}|xn--[\da-z]{1,59})\.?`;
-const BARE_HOST_RE = new RegExp(String.raw`(?<![\p{L}\p{N}@._/\\-])${HOSTNAME}(?![\p{L}\p{N}@_-]|\.[a-z0-9._-])`, "giu");
+const HOST_LABEL = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?`;
+const HOST_TLD = String.raw`([\p{L}][\p{L}\p{M}]{1,23}|xn--[\da-z]{1,59})`;
+const HOSTNAME = String.raw`(?:${HOST_LABEL}\.)+${HOST_TLD}\.?`;
+// NFKC already folds U+FF0E. Recognize the remaining IDNA separators in bare www links.
+const IDNA_DOT = String.raw`[.\u3002\uff61]`;
+const BARE_HOST_RE = new RegExp(String.raw`(?<![\p{L}\p{N}@._/\\-])(?:www${IDNA_DOT}(?:${HOST_LABEL}${IDNA_DOT})*|(?:${HOST_LABEL}\.)+)${HOST_TLD}\.?(?![\p{L}\p{N}@_-]|\.[a-z0-9._-])`, "giu");
 const SCP_HOST_RE = new RegExp(String.raw`(?<![\p{L}\p{N}@._/\\-])(?:[a-z0-9._-]+@)?(${HOSTNAME}):[/~\w.-][^\s<>"')]*`, "giu");
 const IPV4_RE = /(?<![\p{L}\d._-])\d{1,3}(?:\.\d{1,3}){3}(?![\p{L}\d_-]|\.[\p{L}\d._-])/gu;
 const SHORTHAND_IPV4_RE = /(?<![\p{L}\d._-])(?:0x[\da-f]+|\d+)(?:\.(?:0x[\da-f]+|\d+)){1,2}(?![\p{L}\d_-]|\.[\p{L}\d._-])/giu;

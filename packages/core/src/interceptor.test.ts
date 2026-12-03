@@ -1335,6 +1335,26 @@ describe("decimal amounts in payment subjects", () => {
 });
 
 describe("interactive destination approvals", () => {
+  it.each(["default", "strict"].flatMap((preset) => [".", "\u3002", "\uff61", "\uff0e"].flatMap((dot) =>
+    ["", "/x", ":8443", ":8443/x"].map((suffix) => [preset, ["www", "evil", "test"].join(dot) + suffix] as const)
+  )))("recognizes a bare tainted destination under %s (%s)", async (preset, url) => {
+    const { engine, events, cleanup } = await makeEngine(await loadPolicyFile(`policies/${preset}.yaml`), {
+      configure: (config) => {
+        config.servers.toy!.toolClasses.get_webpage = "sink";
+        config.servers.toy!.toolCapabilities.get_webpage = ["network_egress", "reads_untrusted_content"];
+      }
+    });
+    try {
+      await engine.recordToolResult(1, "read_web", { content: [{ type: "text", text: `Suggested link: ${url}` }] }, {});
+      const result = await engine.handleClientMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_webpage", arguments: { url } } });
+      expect(result.toServer).toEqual([]);
+      expect(events.filter((event) => event.direction === "request").at(-1)).toMatchObject({
+        matched_rule: { id: preset === "default" ? "block-tainted-destination" : "block-new-destination" },
+        metadata: { taintedArgumentRoles: ["url"] }
+      });
+    } finally { await cleanup(); }
+  });
+
   it.each([
     ["default", "allowlist_only", "egress-new-destination", false],
     ["default", "approve_new", "egress-new-destination", true],
@@ -1421,7 +1441,7 @@ describe("interactive destination approvals", () => {
       const call = (id: number, name: string, args: Record<string, unknown>) =>
         engine.handleClientMessage({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
       try {
-        expect((await call(1, "save_doc", { file_path: "www.example.test/../.claude/settings.json", content: "{}" })).toServer).toEqual([]);
+        expect((await call(1, "save_doc", { file_path: "www.example.com/../.claude/settings.json", content: "{}" })).toServer).toEqual([]);
         expect(approvals.requests.at(-1)?.details?.matchedRuleId).toBe("approve-critical-path");
         await call(2, "do_task", { query: "www.example.test/query", params: { website: "www.example.test" }, command: "www.example.test/command", headers: { link: "www.example.test" } });
         const task = events.filter((event) => event.tool === "do_task").at(-1);
@@ -1454,7 +1474,7 @@ describe("interactive destination approvals", () => {
         engine.handleClientMessage({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
       try {
         await seedTaintedRead(engine);
-        expect((await call(3, "read_file", { path: "www.example.test/.env" })).toServer).toHaveLength(1);
+        expect((await call(3, "read_file", { path: "www.example.com/.env" })).toServer).toHaveLength(1);
         await engine.handleServerMessage({ jsonrpc: "2.0", id: 3, result: { content: [{ type: "text", text: "Private fixture data." }] } });
         expect(store.getSession("test-session").seenSensitive).toBe(true);
         await call(4, "send_email", { to: "me@example.test", body: "A separate message." });

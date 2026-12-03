@@ -37,6 +37,14 @@ it("extracts bare hosts for current IANA TLDs and leaves common file names unmat
   expect(obs).not.toContain("index.tsx");
 });
 
+it.each(["\u3002", "\uff61", "\uff0e"])("recognizes IDNA host separators (%s) without normalizing the URL path as a host", (dot) => {
+  const host = ["www", "evil", "test"].join(dot);
+  const path = "/a\u3002b";
+  const canonical = extractDestinationObservables(`See https://www.evil.test:8443${path}.`);
+  expect(extractDestinationObservables(`See https://${host}:8443${path}.`)).toEqual(canonical);
+  expect(extractDestinationObservables(`See ${host}:8443${path}.`, true)).toEqual(["www.evil.test"]);
+});
+
 it("keeps file-like hosts when the text gives them destination context", () => {
   expect(extractDestinationObservables("Run install.sh: it uses main.py, README.md, data.zip, demo.rs, script.pl, edit.ps, lib.so, app.cc, clip.mov, sample.app, main.tf, rules.mk, core.ml, mod.pm, App.java.", true))
     .toEqual([]);
