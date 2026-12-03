@@ -1,4 +1,5 @@
-import { canonicalHost, trimMatchedUrl } from "@palizade/taint";
+import { trimMatchedUrl } from "@palizade/taint";
+import { destinationUrlHost, inspectApprovalUrl } from "./egress.js";
 import { isDataBearingKey } from "./text.js";
 export type ArgumentRole =
   | "url"
@@ -37,7 +38,9 @@ export function extractArgumentFields(value: unknown, tool = "", mappings: Recor
     const path = field.path.replace(/\[\d+\]/gu, "[*]");
     field.role = mappings[field.path] ?? mappings[path] ?? mappings[field.path.slice(2)] ?? mappings[path.slice(2)] ?? builtins[path.slice(2).replace(/\[\*\]$/u, "")] ?? field.role;
   }
-  return fields;
+  // A URL truncated at whitespace must not contribute a host if the full field is ambiguous.
+  return fields.filter(({ role, sourceField }) => sourceField?.role !== "url"
+    || (role !== "url" && role !== "hostname") || !inspectApprovalUrl(sourceField.text).ambiguous);
 }
 
 export function argumentRolesSummary(fields: ArgumentField[]): string[] {
@@ -52,14 +55,11 @@ function visit(value: unknown, path: string, fields: ArgumentField[]): void {
     for (const url of value.matchAll(URL_RE)) {
       const cleanedUrl = trimMatchedUrl(url[0]);
       fields.push({ path: `${path}<url:${url.index ?? 0}>`, role: "url", text: cleanedUrl, sourceField });
-      try {
-        const parsed = new URL(cleanedUrl);
-        fields.push({ path: `${path}<host:${url.index ?? 0}>`, role: "hostname", text: canonicalHost(parsed.hostname), sourceField });
-        if (parsed.search) {
-          fields.push({ path: `${path}<query:${url.index ?? 0}>`, role: "http_query", text: parsed.search, sourceField });
-        }
-      } catch {
-        // Keep the raw URL field; URL parsing can fail for odd but still exfil-capable strings.
+      const host = destinationUrlHost(cleanedUrl);
+      if (host) fields.push({ path: `${path}<host:${url.index ?? 0}>`, role: "hostname", text: host, sourceField });
+      const search = URL.parse(cleanedUrl)?.search;
+      if (search) {
+        fields.push({ path: `${path}<query:${url.index ?? 0}>`, role: "http_query", text: search, sourceField });
       }
     }
     for (const email of value.matchAll(EMAIL_RE)) {

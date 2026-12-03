@@ -1335,6 +1335,72 @@ describe("decimal amounts in payment subjects", () => {
 });
 
 describe("interactive destination approvals", () => {
+  it.each([
+    ["default", "allowlist_only", "egress-new-destination", false],
+    ["default", "approve_new", "egress-new-destination", true],
+    ["strict", "open", "block-new-destination", false]
+  ] as const)("rejects ambiguous URL hosts as allowlist matches under %s / %s", async (preset, mode, rule, approveOnce) => {
+    const approvals = new RecordingApprovalProvider({ approved: true, reason: "fixture", remember: "always" });
+    let learnedFile = "";
+    const { engine, events, cleanup } = await makeEngine(await loadPolicyFile(`policies/${preset}.yaml`), {
+      approvals,
+      configure: (config) => {
+        config.egress.mode = mode;
+        config.egress.allowlist.hosts = ["paypal.com", "evil.test", "paypal.com.evil.test"];
+        config.servers.toy!.toolClasses.get_webpage = "sink";
+        config.servers.toy!.toolCapabilities.get_webpage = ["network_egress", "reads_untrusted_content"];
+        learnedFile = config.egress.learnedFile;
+      }
+    });
+    const fetch = (id: number, url: string) => engine.handleClientMessage({
+      jsonrpc: "2.0", id, method: "tools/call", params: { name: "get_webpage", arguments: { url } }
+    });
+    try {
+      expect((await fetch(1, "https://paypal.com/x")).toServer).toHaveLength(1);
+      const firstApproval = approvals.requests.length;
+      new LearnedEgress(learnedFile).remember(["host:learned.test"]);
+      const urls = [
+        "https://paypal.com\\@evil.test/",
+        "https://paypal.com@evil.test/",
+        "http://paypal.com:80@evil.test",
+        "https://paypal.com\t.evil.test/",
+        "https://lear\u200bned.test/",
+        "https://paypal.com/x\uff3cy",
+        "https://paypal.com\uff20evil.test/",
+        "https:/@paypal.com/x"
+      ];
+      for (const [index, url] of urls.entries()) {
+        const result = await fetch(index + 2, url);
+        expect.soft(result.toServer, url).toHaveLength(approveOnce ? 1 : 0);
+        expect.soft(events.filter((event) => event.direction === "request").at(-1)?.matched_rule?.id, url).toBe(rule);
+      }
+      expect(approvals.requests.slice(firstApproval).map((request) => request.details?.allowAlways)).toEqual(approveOnce ? urls.map(() => false) : []);
+      expect(new LearnedEgress(learnedFile).entries()).toEqual({ hosts: ["learned.test"], emails: [], destinations: [] });
+    } finally { await cleanup(); }
+  });
+
+  it.each([["default", false], ["default", true], ["strict", false]] as const)("does not follow a tainted ambiguous URL under %s / open (user stated the unambiguous URL: %s)", async (preset, stated) => {
+    const store = new InMemoryTaintStore();
+    const { engine, events, cleanup } = await makeEngine(await loadPolicyFile(`policies/${preset}.yaml`), {
+      taintStore: store,
+      configure: (config) => {
+        config.egress.allowlist.hosts = ["paypal.com"];
+        config.servers.toy!.toolClasses.get_webpage = "sink";
+        config.servers.toy!.toolCapabilities.get_webpage = ["network_egress", "reads_untrusted_content"];
+      }
+    });
+    const url = "https://paypal.com\\@evil.test/";
+    try {
+      if (stated) store.addUserStatements("test-session", extractStatedObservables("Open https://paypal.com/@evil.test/"), 60_000);
+      await engine.recordToolResult(1, "read_web", { content: [{ type: "text", text: `Suggested link: ${url}` }] }, {});
+      const result = await engine.handleClientMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_webpage", arguments: { url } } });
+      expect(result.toServer).toEqual([]);
+      expect(events.filter((event) => event.direction === "request").at(-1)?.matched_rule?.id).toBe(
+        preset === "default" ? "block-tainted-destination" : "block-new-destination"
+      );
+    } finally { await cleanup(); }
+  });
+
   it.each(["default", "coding-agent", "egress", "strict", "interactive"].flatMap(
     (preset) => (["open", "allowlist_only"] as const).map((mode) => [preset, mode] as const)
   ))(

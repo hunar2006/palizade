@@ -13,7 +13,8 @@ const maxLearnedBytes = 1024 * 1024;
 /** Inspect the spelling before the URL parser can silently reinterpret the authority. */
 export function inspectApprovalUrl(raw: string): { ambiguous: boolean; host?: string; spellingChanged?: boolean } {
   const normalized = raw.normalize("NFKC").replace(/[\u3002\uff0e\uff61]/gu, ".");
-  const authorityOf = (url: string) => url.trimStart().replace(/^(?:[a-z][a-z\d+.-]*:)?\/\//iu, "").split(/[/?#]/u, 1)[0]!;
+  const authorityOf = (url: string) => url.trimStart()
+    .replace(/^(?:(?:https?|ftp|wss?):\/*|(?:[a-z][a-z\d+.-]*:)?\/\/)/iu, "").split(/[/?#]/u, 1)[0]!;
   const rawAuthority = authorityOf(raw);
   const authority = authorityOf(normalized);
   const ambiguous = [rawAuthority, authority].some((value) => /[@\s\p{Cc}\p{Cf}]/u.test(value))
@@ -21,17 +22,21 @@ export function inspectApprovalUrl(raw: string): { ambiguous: boolean; host?: st
   if (ambiguous) return { ambiguous };
 
   const url = normalized.trim();
-  const parsed = URL.parse(/^[a-z][a-z\d+.-]*:\/\//iu.test(url) ? url : `http://${url.replace(/^\/\//u, "")}`);
+  const parsed = URL.parse(/^(?:(?:https?|ftp|wss?):|[a-z][a-z\d+.-]*:\/\/)/iu.test(url) ? url : `http://${url.replace(/^\/\//u, "")}`);
   if (!parsed?.hostname) return { ambiguous: true };
   if (!authority || parsed.username || parsed.password) return { ambiguous: true };
   return { ambiguous, host: parsed.hostname, spellingChanged: parsed.hostname !== rawAuthority.replace(/:\d*$/u, "") };
 }
 
+export function destinationUrlHost(raw: string): string {
+  // Host allowlisting requires an explicit scheme and uses the original URL's host.
+  return inspectApprovalUrl(raw).ambiguous ? "" : canonicalHost(URL.parse(raw)?.hostname ?? "");
+}
+
 export function destinationEntries(fields: ArgumentField[]): string[] {
   return [...new Set(fields.flatMap((field) => {
     if (field.role === "url" || field.role === "hostname") {
-      // Host allowlisting requires an explicit scheme.
-      const host = canonicalHost(field.role === "url" ? URL.parse(field.text)?.hostname ?? "" : field.text);
+      const host = field.role === "url" ? destinationUrlHost(field.text) : canonicalHost(field.text);
       return [host ? `host:${host}` : `invalid:${field.text}`];
     }
     if (field.role === "email_recipient") return [`email:${canonicalEmail(field.text)}`];
@@ -138,6 +143,7 @@ function learnedSlot(entry: string): ["hosts" | "emails" | "destinations", strin
 
 export function destinationsAllowed(entries: string[], allowlist: PalizadeConfig["egress"]["allowlist"]): boolean {
   return entries.every((entry) => {
+    if (entry.startsWith("invalid:")) return false;
     if (entry.startsWith("host:")) {
       const host = entry.slice(5);
       return Boolean(host) && allowlist.hosts.some((value) => value === "*" || (value.startsWith("*.") ? host.endsWith(`.${canonicalHost(value.slice(2))}`) : canonicalHost(value) === host));

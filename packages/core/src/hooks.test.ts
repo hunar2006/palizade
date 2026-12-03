@@ -260,6 +260,24 @@ describe("normalizeNativeEvent", () => {
 });
 
 describe("evaluateHookEvent (Claude Code)", () => {
+  it("does not derive an allowlisted host from an ambiguous WebFetch or shell URL", async () => {
+    const { config, cleanup } = await setup();
+    config.policy = join(process.cwd(), "policies", "default.yaml");
+    config.egress.mode = "allowlist_only";
+    config.egress.allowlist.hosts = ["paypal.com"];
+    const pre = (tool_name: string, tool_input: Record<string, string>) => evaluateHookEvent({
+      config, client: "claude-code", event: "PreToolUse", payload: { session_id: "url-authority", tool_name, tool_input }
+    });
+    const ambiguous = "https://paypal.com\\@evil.test/";
+    try {
+      expect((await pre("WebFetch", { url: "https://paypal.com/x" })).reason).toBe("Allowed by policy.");
+      expect((await pre("WebFetch", { url: ambiguous })).output).toMatchObject({
+        hookSpecificOutput: { permissionDecision: "deny" }
+      });
+      expect(analyzeShellCommand(`curl '${ambiguous}'`)).toMatchObject({ urls: [ambiguous], hosts: [] });
+    } finally { await cleanup(); }
+  });
+
   it("isolates client quarantine and Rule of Two while retaining profile-wide taint", async () => {
     const { config, cleanup } = await setup();
     const post = (session: string) => evaluateHookEvent({ config, client: "claude-code", event: "PostToolUse", payload: {
