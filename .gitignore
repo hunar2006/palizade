@@ -8,6 +8,7 @@ eval/agentdojo/.venv/
 eval/agentdojo/live/__pycache__/
 eval/corpus/__pycache__/
 results/corpus/
+results/redteam/
 *.tgz
 *.tsbuildinfo
 .env
