@@ -11,6 +11,7 @@
     "clean": "node scripts/clean.mjs",
     "eval": "node eval/replay.mjs && node eval/protocol-regression.mjs",
     "eval:fixtures": "node eval/generate-injecagent-fixtures.mjs",
+    "eval:corpus": "python eval/corpus/import_corpus.py",
     "eval:asr": "node eval/asr-table.mjs",
     "eval:agentdojo": "node eval/agentdojo/run.mjs",
     "eval:agentdojo:setup": "node eval/agentdojo/live/python.mjs setup",

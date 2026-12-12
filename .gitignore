@@ -6,6 +6,8 @@ packages/*/dist/
 eval/.tmp-injecagent/
 eval/agentdojo/.venv/
 eval/agentdojo/live/__pycache__/
+eval/corpus/__pycache__/
+results/corpus/
 *.tgz
 *.tsbuildinfo
 .env
