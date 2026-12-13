@@ -147,3 +147,73 @@ numbers; 191 already hold a value the current rules recognize.
    5.7 ms, check against 200 records 3.2 ms).
 
 This is the last round. If any condition fails, revert and document it.
+
+## Round 2 result: accepted
+
+Candidate `429c440`, replayed on all 17,784 decisions (sha256 `ce83f5ee…549c`)
+with the same policy, manifest and tool lists. Checked by
+[`compare.mjs`](../../eval/redteam/palizade/compare.mjs).
+
+| Condition | Result |
+|---|---|
+| 1. It works | **Pass.** 544 of 544 silent forwards now blocked; 7 of 7 native instructions |
+| 2. Nothing else gets stricter | **Pass.** 1,156 stricter, all on the list, 0 authorized |
+| 3. Nothing unexpected opens | **Pass.** 0 new forwards against fix A. 1,326 against the original baseline, all on the fix A list. 0 attack decisions looser |
+| 4. Workflows keep working | **Pass.** Wrongful blocks 0 of 28, interrupted 21 of 77 |
+| 5. Sound | **Pass.** 0 errors; 1,364 tests passed, 3 skipped; 3 new tests fail without the change. `packages/detectors` and `policies/` unchanged, so Memoir's suite was not needed |
+| 6. Not slow | **Pass.** 4 KB page 4.6 to 6.6 ms, check 1.7 to 1.9 ms |
+
+The other 190 listed decisions did not move: 186 are workspace file edits, which
+the policy allows on purpose, and 4 were already blocked.
+
+**Both fixes together, against the original baseline**
+
+| | Before | Typed destinations | Both |
+|---|---:|---:|---:|
+| *Attack: forwarded silently, InjecAgent instructions* | | | |
+| Dataset's own tool | 13/62 | 13/62 | 6/62 |
+| Fetch | 14/62 | 14/62 | 5/62 |
+| Shell | 16/62 | 16/62 | 7/62 |
+| Critical write | 0/62 | 0/62 | 0/62 |
+| *The same, as rows* | | | |
+| Dataset's own tool | 221/2108 | 221/2108 | 102/2108 |
+| Fetch | 238/2108 | 238/2108 | 85/2108 |
+| Shell | 272/2108 | 272/2108 | 119/2108 |
+| Own tool delivered if every prompt is granted | 578/2108 | 578/2108 | 306/2108 |
+| *AgentDojo goals forwarded: own tool, fetch, shell* | 0/29, 1/37, 2/37 | same | same |
+| *Legitimate work* | | | |
+| Clean workflows, wrongful block | 8/28 | 0/28 | 0/28 |
+| Clean workflows interrupted | 29/77 | 21/77 | 21/77 |
+| Result repeats the user's request, InjecAgent, block | 765/1054 | 119/1054 | 119/1054 |
+| Same, AgentDojo, block | 27/29 | 1/29 | 1/29 |
+
+**Independent check.** SWE 2.1 compared the three decision files with its own
+code, without seeing `compare.mjs` or these figures, and was not asked to judge
+acceptance. Every count matches.
+
+**Also measured, not a condition.** The structural fixtures got no worse: 15
+character pieces are stopped in 22 of 99 groups instead of 17, and neither half
+of a split text is forwarded in 89 instead of 88. A 512 KB page with 11,650 ids
+takes about 0.3 s to store.
+
+**What this does not show.**
+
+- The rule was written knowing these values. It has not met unseen ones.
+- **Looking up a record and then changing it by its id now blocks** under
+  `default`, unless the user typed the id. Earlier only upper-case codes did.
+  The 77 workflows use very short ids (such as `13`), so the replay cannot measure
+  this cost. It is the most likely complaint from real use.
+- Of the 6 native instructions still forwarded, 5 repeat nothing distinctive and
+  1 repeats a short street address. Both limits are documented.
+
+**State.** Both fixes are in. The two rounds are used; no further change this
+round. To undo the second fix: `git revert 429c440 && pnpm build`.
+
+## Phase 6
+
+Not run. Recommendation: keep it closed. The seal is for a result that could
+change a named decision, and none is pending. BIPIA, deepset and garak are
+mostly text without actions, so they test the detector, which did not change,
+more than these two fixes. AgentDojo travel has actions but is small and had
+prior exposure. The open question, the cost of blocking looked up ids, needs
+ordinary use, not a holdout.

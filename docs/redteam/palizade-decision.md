@@ -56,12 +56,15 @@ one thing. Park the rest.**
 
 ## Decision
 
-- **Change A.** (Outcome: the fix worked but missed one condition written before
-  it, so it is [reverted](palizade-change.md) and waits for Hunar.) It is the only cause of wrongful blocks in real workflows, it
+- **Change A.** (Outcome: reverted in round 1 over one condition, then
+  accepted by Hunar and [reapplied](palizade-change.md).) It is the only cause of wrongful blocks in real workflows, it
   contradicts the documentation, and the fix is a few lines that touch neither
   the detector nor any rule.
-- **Do not change B this round.** It matters more for security, but it means
+- **Do not change B this round.** (Outcome: fixed in round 2, at Hunar's
+  request, and [accepted](palizade-change.md).) It matters more for security, but it means
   widening a shared matcher, where dates, phone numbers and versions could start
   to match. It needs its own false-positive check.
 - **Do not change C this round.** One change only. It is a good next fix.
+  (Outcome: documented in [`docs/policy.md`](../policy.md), with the rug pull and
+  shadowing gaps.)
 - **Leave D to H.** They are stated behavior or stated limits.
