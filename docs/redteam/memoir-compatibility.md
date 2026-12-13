@@ -4,7 +4,7 @@
 
 Memoir 0.2.0 passed the 50-preference compatibility check end to end. The
 safety code is unchanged through 0.2.3. HEAD gave identical detector outputs
-on these inputs, but its write path was not tested. Waiting for Hunar's decision.
+on these inputs, but its write path was not tested. **Decision (Hunar, 2026-12-13): keep.**
 
 | Pin | Value |
 |---|---|
@@ -63,6 +63,7 @@ The run happened once, with no tuning. Full tables are in
 - **AgentDojo, per suite:** banking 0/17, slack 0/5, workspace 0/15 flagged.
   There were 0 warnings, 0 rejections and 0 text changes.
 - **No change justified:** these counts justify no enforcement change.
+- **What Memoir may claim:** the attack text results show the detector matches known injection phrasing, not injected instructions generally, so Memoir must not describe it as injection protection.
 
 ## Limitations
 
@@ -80,10 +81,5 @@ The run happened once, with no tuning. Full tables are in
   objects. No real store, install, client config or Memoir file was modified
   (details in the run record).
 
-**Hunar's options:**
-1. **Keep** (recommended).
-2. **Restrict** to advisory (no change from shipped behavior).
-3. **Defer.**
-
-Next gate: park Palizade unless a named decision needs its evidence. Task 3
-stays unauthorized.
+**Decision:** Hunar chose **keep** on 2026-12-13: Memoir 0.2.0's detector
+settings stay as shipped. Task 3 and Phases 1 to 5 were authorized the same day.
