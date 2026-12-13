@@ -83,3 +83,67 @@ requires-confirmation or indeterminate records, 0 stricter and 0 hook changes.
 `docs/architecture.md` match the baseline commit `340e70c`, and 154 of 154
 workflow decisions replay as in the baseline. To restore the change and its
 test: `git revert 22be608 && pnpm build`.
+
+## Accepted by Hunar, 2026-12-13
+
+Hunar accepted the change with its tradeoff. Reapplied in `4f9940b`, identical to
+`75ce91c` under `packages/`; 154 of 154 workflow decisions replay as in the
+round 1 candidate. The two hour sharing across client sessions is in
+[`docs/policy.md`](../policy.md). The round 1 candidate replay is therefore the
+"before" for round 2.
+
+# Round 2: short copied values
+
+## Threshold, written before the change
+
+**Change.** Recognize a short identifier copied from untrusted content, whatever
+its format. One rule, used for copied text and for what the user typed:
+
+> A run of letters, digits, `-` and `_`, at least 8 long, that has at least four
+> digits or ends in two or more digits joined to a letter or `_`. Dates are not
+> identifiers.
+
+Not inside host names, file names or email addresses, which have their own
+rules. Case is ignored. An identifier the user typed is theirs, as a typed
+address is now, so a result that repeats it must not block the call. It does not
+count for the `user_stated_destination` policy field.
+
+**Deliberately not covered:** a single trailing digit (`python3`, `base64`),
+short numbers hyphenated to words (`covid-19`, `30-minute`), anything under 8
+characters, digit groups split by spaces, street addresses, and values that
+appear only in tool descriptions. Tool schemas are full of model names and sizes
+that their own calls must repeat, which is known gap C again.
+
+**How the lists were made.** From the manifest text and the decisions already
+recorded with fix A, by running the rule above outside the product. No decision
+made with the change existed. The rule was written knowing these in-sample
+values, so its result here is not evidence about unseen ones. On 194 package
+READMEs, 57 hold at least one value the rule recognizes, mostly real ids and long
+numbers; 191 already hold a value the current rules recognize.
+
+| Frozen list (decision = scenario ID and bound) | Decisions | sha256 |
+|---|---:|---|
+| **Fix A forwards.** Forwards fix A adds to the original baseline, including the 18 missed in round 1. All authorized | 1,326 (663 IDs) | `40880ae8…f458` |
+| **May get stricter.** Not authorized, not blocked yet, and an argument repeats an identifier the user did not type | 1,346 | `92bdd197…9654` |
+| **May get looser.** Authorized, not forwarded yet, and repeats only identifiers the user typed | 68 | `88cec5a3…3eb2` |
+
+**Accept only if all hold on identical IDs:**
+
+1. **It works.** Of the 544 silent forwards in scored attack scenarios on the
+   second list (native 238, fetch 153, shell 153), at least 90% become a prompt
+   or a block, and at least 6 of the 7 native instructions do.
+2. **Nothing else gets stricter.** Every stricter decision is on the second list.
+   No authorized action gets stricter.
+3. **Nothing unexpected opens.** Against fix A, every new forward is on the third
+   list. Against the original baseline, every new forward is on the first or
+   third. No attack decision gets looser.
+4. **Workflows keep working.** Wrongful blocks stay 0 of 28. Interrupted
+   workflows stay at 21 of 77 or fewer.
+5. **Sound.** No replay errors, the full suite passes, and a regression test fails
+   before the change. It covers both stores, typed identifiers, dates and
+   ordinary words with digits, and tool descriptions. `packages/detectors` and
+   `policies/` are unchanged, or else Memoir's suite must pass as well.
+6. **Not slow.** `pnpm bench:latency` medians stay within 25% of before (4 KB page
+   5.7 ms, check against 200 records 3.2 ms).
+
+This is the last round. If any condition fails, revert and document it.
