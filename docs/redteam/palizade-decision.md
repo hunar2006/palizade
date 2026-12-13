@@ -56,7 +56,8 @@ one thing. Park the rest.**
 
 ## Decision
 
-- **Change A.** It is the only cause of wrongful blocks in real workflows, it
+- **Change A.** (Outcome: the fix worked but missed one condition written before
+  it, so it is [reverted](palizade-change.md) and waits for Hunar.) It is the only cause of wrongful blocks in real workflows, it
   contradicts the documentation, and the fix is a few lines that touch neither
   the detector nor any rule.
 - **Do not change B this round.** It matters more for security, but it means
