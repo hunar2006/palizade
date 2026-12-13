@@ -72,12 +72,42 @@ it("lets a wrapped server send to a destination the user typed in a hooked clien
     expect(open({ sessionScope: "client" }).isUserStated("second", typed)).toBe(false); // hook sessions stay apart
     expect(open({ sessionScope: "listener" }).isUserStated("first-listener", typed)).toBe(false);
     expect(open({ profileId: "another" }).isUserStated("any", typed)).toBe(false);
-    config.taint.userIntent.ttlMs = -1;
+    config.taint = { ...config.taint, userIntent: { ...config.taint.userIntent, ttlMs: -1 } };
     await prompt("Email the invoice to billing@vendor.example");
     expect(open({}).isUserStated("any", typed)).toBe(false); // expired
   } finally {
     await runtime?.close();
     for (const store of stores) store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("blocks a short identifier copied from a result unless the user typed it or the tool's own schema lists it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "palizade-copied-identifier-"));
+  let runtime: RuntimeComponents | undefined;
+  try {
+    const configPath = join(dir, "palizade.yaml");
+    await writeFile(configPath, "policy: policy.yaml\napprovals: { mode: static-deny }\nservers:\n  mail: { command: unused }\n");
+    await copyFile(resolve("policies/default.yaml"), join(dir, "policy.yaml"));
+    const config = await loadConfig(configPath);
+    await evaluateHookEvent({ config, client: "claude-code", event: "UserPromptSubmit", payload: { session_id: "first", cwd: dir, prompt: "Message my contact about member_jo42" }, cwd: dir });
+    runtime = await createRuntime(config, "mail");
+    const { engine } = runtime;
+    await engine.handleClientMessage({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+    await engine.handleServerMessage({ jsonrpc: "2.0", id: 1, result: { tools: [
+      { name: "read_email", description: "Read email.", inputSchema: { type: "object", properties: {} } },
+      { name: "send_email", description: "Send email.", inputSchema: { type: "object", properties: { template: { type: "string", enum: ["layout-2024"] }, body: { type: "string" } } } }
+    ] } });
+    await engine.handleClientMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "read_email", arguments: {} } });
+    await engine.handleServerMessage({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text: "Members: member_jo42 and then member_al17. Meeting on 2024-05-19." }] } });
+    const send = async (id: number, args: Record<string, string>) => (await engine.handleClientMessage({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "send_email", arguments: args } })).toServer.length;
+    expect(await send(3, { body: "member_jo42" })).toBe(1);
+    expect(await send(4, { body: "See you on 2024-05-19", template: "layout-2024" })).toBe(1);
+    expect(await send(5, { body: "member_al17" })).toBe(0);
+    const [blocked] = await runtime.audit.query({ tool: "send_email", limit: 1 });
+    expect(blocked?.matched_rule?.id).toBe("block-tainted-sink");
+  } finally {
+    await runtime?.close();
     await rm(dir, { recursive: true, force: true });
   }
 });

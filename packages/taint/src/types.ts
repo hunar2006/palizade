@@ -8,6 +8,8 @@ export interface TaintFingerprint {
   fragmentLength?: number;
   substrings: string[];
   tokens: string[];
+  /** Account numbers, record ids and similar (extractIdentifiers). Missing on older records. */
+  identifiers?: string[];
   destinationTokens?: string[];
   simhash: string;
   sensitiveFragments?: string[];
@@ -43,6 +45,8 @@ export interface TaintMatch {
 }
 
 export interface AddTaintInput {
+  /** False keeps identifiers in this text from matching, for text whose own tool must repeat them. */
+  identifiers?: boolean;
   destinationOnly?: boolean;
   destinations?: string[];
   persistent?: boolean;

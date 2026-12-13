@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
-import { canonicalDestinationUrl, canonicalFieldDestinations, extractAtomicTokens, extractDestinationObservables, hammingDistanceHex, isMatchableToken, isSubstringsTruncated, makeSensitiveFragments, makeSubstrings, normalizeText, simhash } from "./fingerprint.js";
+import { canonicalDestinationUrl, canonicalFieldDestinations, extractAtomicTokens, extractDestinationObservables, extractIdentifiers, hammingDistanceHex, isMatchableToken, isSubstringsTruncated, makeSensitiveFragments, makeSubstrings, normalizeText, simhash } from "./fingerprint.js";
 import { canonicalHost } from "./unicode.js";
 import { hmacSha256Hex, newTaintId, sha256 } from "./hash.js";
 import { emptySession, type SessionState } from "./session.js";
@@ -143,6 +143,7 @@ export class SqliteTaintStore implements TaintStore {
       fingerprint: {
         ...(input.destinationOnly ? { normalized: "", fragmentLength: 0, substrings: [], tokens: [], simhash: "" } :
           makeProtectedFingerprint(input.text, this.hmacKey, input.classes?.includes("sensitive"))),
+        ...(input.identifiers === false ? { identifiers: [] } : {}),
         destinationTokens: (input.destinations ?? extractDestinationObservables(input.text, input.destinationOnly)).map((token) => this.destinationKey(token))
       }
     };
@@ -253,7 +254,7 @@ export class SqliteTaintStore implements TaintStore {
     const sensitiveFragments = new Set(incoming.sensitiveFragments);
     const minNormalizedLength = options.minNormalizedLength ?? 16;
     const incomingFragments = new Set(incoming.fragmentLength >= minNormalizedLength ? incoming.substrings : []);
-    const incomingTokens = new Set(incoming.tokens);
+    const incomingTokens = new Set([...incoming.tokens, ...incoming.identifiers ?? []]);
     const destinationTokens = options.destinationRole ? new Set(canonicalFieldDestinations(text).map((token) => this.destinationKey(token))) : undefined;
     const fuzzyHammingMax = options.fuzzyHammingMax ?? 7;
     const records = this.recordsForScope(sessionId, options.persistentOnly);
@@ -276,6 +277,7 @@ export class SqliteTaintStore implements TaintStore {
       }
 
       const token = record.fingerprint.tokens.find((candidate) => incomingTokens.has(candidate)) ??
+        record.fingerprint.identifiers?.find((candidate) => incomingTokens.has(candidate)) ??
         (destinationTokens && (record.fingerprint.destinationTokens ?? record.fingerprint.tokens).find((candidate) => destinationTokens.has(candidate)));
       if (token) {
         matches.push({ taintId: record.id, reason: "token", token, classes: record.classes });
@@ -481,6 +483,7 @@ function makeProtectedFingerprint(input: string, key: Buffer, sensitive = false)
         fragmentLength: normalized.length,
         substrings: makeSubstrings(normalized).map((fragment) => hmacSha256Hex(key, fragment)),
         tokens: extractAtomicTokens(input).map(canonicalizeToken).filter(isMatchableToken).map((token) => hmacSha256Hex(key, token)),
+        identifiers: extractIdentifiers(input).map((identifier) => hmacSha256Hex(key, identifier)),
         simhash: simhash(normalized),
         ...(isSubstringsTruncated(normalized) ? { truncated: true } : {})
       }

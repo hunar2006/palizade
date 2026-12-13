@@ -58,6 +58,7 @@ export class InMemoryTaintStore implements TaintStore {
 
   add(input: AddTaintInput): TaintRecord {
     const fingerprint = makeFingerprint(input.text, input.classes?.includes("sensitive"), input.destinationOnly);
+    if (input.identifiers === false) delete fingerprint.identifiers;
     fingerprint.destinationTokens = input.destinations ? [...input.destinations] : fingerprint.destinationTokens ?? extractDestinationObservables(input.text);
     const record: TaintRecord = {
       id: newTaintId(),
@@ -115,6 +116,7 @@ export class InMemoryTaintStore implements TaintStore {
       }
 
       const token = record.fingerprint.tokens.find((candidate) => incoming.tokens.includes(candidate)) ??
+        record.fingerprint.identifiers?.find((candidate) => incoming.identifiers?.includes(candidate)) ??
         (destinationTokens && record.fingerprint.destinationTokens?.find((candidate) => destinationTokens.has(candidate)));
       if (token) {
         matches.push({ taintId: record.id, reason: "token", token, classes: record.classes });

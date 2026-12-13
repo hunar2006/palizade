@@ -1,16 +1,18 @@
+import { canonicalIdentifier, IDENTIFIER_RUN_RE } from "./fingerprint.js";
 import { HIDDEN_UNICODE, canonicalEmail, canonicalHost } from "./unicode.js";
 
 // Destinations a user typed themselves (in a prompt) are their intent, even when the same value
 // also appears in untrusted content. Only destination shaped values count: urls, email addresses,
-// host names, @handles, #channels, account or IBAN style identifiers and phone numbers. Ordinary
-// words never do, so a prompt cannot vouch for copied prose.
+// host names, @handles, #channels, account or IBAN style numbers, phone numbers, and the identifiers
+// that taint matching recognizes in copied text. Ordinary words never do, so a prompt cannot vouch for copied prose.
 const PATTERNS: Array<{ kind: string; regex: RegExp }> = [
   { kind: "url", regex: /\bhttps?:\/\/[^\s<>"'`)\]]+/giu },
   { kind: "email", regex: /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}(?![\p{L}\p{N}-])/giu },
   { kind: "host", regex: /(?<![\p{L}\p{N}@._/-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?\.)+[\p{L}]{2,}(?![\p{L}\p{N}@-]|\.[\p{L}\p{N}])/giu },
   { kind: "handle", regex: /(?<![\p{L}\p{N}._%+-])[@#][\p{L}\p{N}][\p{L}\p{N}._-]{1,63}(?![\p{L}\p{N}])/gu },
   // Two letters then digits and letters, 8 to 34 long (IBAN shape), or long digit runs (accounts, phones).
-  { kind: "account", regex: /(?<![\p{L}\p{N}])(?:[A-Z]{2}\d{2}[A-Z0-9]{4,30}|\+?\d[\d -]{6,22}\d)(?![\p{L}\p{N}])/gu }
+  { kind: "account", regex: /(?<![\p{L}\p{N}])(?:[A-Z]{2}\d{2}[A-Z0-9]{4,30}|\+?\d[\d -]{6,22}\d)(?![\p{L}\p{N}])/gu },
+  { kind: "id", regex: IDENTIFIER_RUN_RE }
 ];
 
 function clean(text: string): string {
@@ -36,6 +38,10 @@ function canonicalForms(kind: string, raw: string): string[] {
       return [`host:${canonicalHost(value)}`];
     case "handle":
       return [`handle:${value.toLowerCase()}`];
+    case "id": {
+      const id = canonicalIdentifier(value);
+      return id ? [`id:${id}`] : [];
+    }
     default: {
       const compact = value.replace(/[\s-]/gu, "").toUpperCase();
       return compact.replace(/^\+/u, "").length >= 7 ? [`account:${compact.replace(/^\+/u, "")}`] : [];

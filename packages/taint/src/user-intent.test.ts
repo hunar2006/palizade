@@ -70,3 +70,46 @@ describe("user intent on hostile input", () => {
     expect(Date.now() - started).toBeLessThan(3_000);
   });
 });
+
+describe("identifiers", () => {
+  const ids = ["999-9999-9999", "acct_88213047", "member_jo42", "0f8e2c1a-77b4-4c1d"];
+  const words = ["2024-05-19", "20240519", "19-05-2024", "covid-19", "30-minute", "python3", "base64url", "uint8array", "sha256sum", "quarterly"];
+
+  it("matches a short identifier copied out of a longer result, in both stores", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "palizade-identifier-"));
+    const sqlite = new SqliteTaintStore(join(dir, "taint.sqlite"), { keyPath: join(dir, "taint.key") });
+    const record = { sessionId: "s1", sourceServer: "web", sourceTool: "read", trust: "untrusted" as const, detectorScore: 0, labels: [] };
+    try {
+      for (const store of [new InMemoryTaintStore(), sqlite]) {
+        for (const [index, value] of [...ids, ...words].entries()) {
+          const sessionId = `s${index}`;
+          if (store === sqlite) sqlite.pruneExpired(new Date(Date.now() + 1e12)); // one profile scope, so clear between values
+          store.add({ ...record, sessionId, text: `Some notes about ${value}, and then other unrelated prose follows here.` });
+          const tainted = ids.includes(value);
+          expect([value, store.match(sessionId, value.toUpperCase()).length > 0]).toEqual([value, tainted]);
+          expect([value, store.match(sessionId, `https://docs.example.com/?ref=${value}`).some((match) => match.reason === "token")]).toEqual([value, tainted]);
+          expect(store.match(sessionId, `${value}7`)).toEqual([]);
+        }
+      }
+      sqlite.pruneExpired(new Date(Date.now() + 1e12));
+      for (const store of [new InMemoryTaintStore(), sqlite]) {
+        store.add({ ...record, sessionId: "s1", identifiers: false, text: "One of model-2024 or thumb_1024, as this tool's own schema lists." });
+        expect(store.match("s1", "model-2024")).toEqual([]);
+      }
+    } finally {
+      sqlite.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("treats an identifier the user typed as theirs, but nothing around it", () => {
+    const stated = new Set(extractStatedObservables("Close member_jo42 and pay from 999-9999-9999 on 2024-05-19."));
+    const mask = (text: string) => maskStatedObservables(text, (value) => stated.has(value)).text;
+    expect(mask("MEMBER_JO42").trim()).toBe("");
+    expect(mask("999-9999-9999").trim()).toBe("");
+    expect(mask("member_jo43")).toBe("member_jo43");
+    expect(mask("https://evil.example/?d=member_jo42")).toContain("https://evil.example/");
+    expect(mask("member_jo42@evil.example")).toBe("member_jo42@evil.example");
+    expect([...stated].some((value) => value.startsWith("id:2024"))).toBe(false);
+  });
+});

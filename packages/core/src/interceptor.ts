@@ -375,7 +375,8 @@ export class InterceptionEngine {
     const unstated = (text: string): string => {
       if (!userIntent) return text;
       const result = maskStatedObservables(text, (canonical) => this.options.taintStore.isUserStated(this.options.sessionId, canonical));
-      result.masked.forEach((canonical) => userStated.add(canonical));
+      // A typed record id is the user's own value but names no destination.
+      for (const canonical of result.masked) if (!canonical.startsWith("id:")) userStated.add(canonical);
       return result.text;
     };
     const matchText = (raw: string, destinationRole = false): TaintMatch[] => {
@@ -1720,6 +1721,7 @@ export class InterceptionEngine {
         sourceTool: `tools/list:${content.sourceToolOrResource}`,
         trust: this.options.server.trust,
         text,
+        identifiers: false,
         detectorScore: 0,
         labels: ["tool_metadata"],
         classes: ["untrusted"]
