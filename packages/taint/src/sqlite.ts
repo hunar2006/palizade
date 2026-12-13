@@ -177,13 +177,14 @@ export class SqliteTaintStore implements TaintStore {
   // Stored as keyed hashes, like fingerprints, so the database never holds the typed values.
   addUserStatements(sessionId: string, canonicals: string[], ttlMs: number): void {
     if (canonicals.length === 0) return;
-    const scopeId = this.statementKey(sessionId);
+    // Wrapped servers cannot see the client's session id, so a prompt hook also records under the taint scope they read.
+    const scopeIds = new Set([this.statementKey(sessionId), ...(this.sessionScope === "client" ? [this.scopeId(sessionId)] : [])]);
     const now = Date.now();
     const insert = this.db.prepare("insert into user_statements (scope_id, key, expires_at) values (?, ?, ?) on conflict(scope_id, key) do update set expires_at = excluded.expires_at");
     this.db.exec("begin immediate");
     try {
       this.db.prepare("delete from user_statements where expires_at <= ?").run(now);
-      for (const canonical of canonicals) insert.run(scopeId, this.destinationKey(`user:${canonical}`), now + ttlMs);
+      for (const scopeId of scopeIds) for (const canonical of canonicals) insert.run(scopeId, this.destinationKey(`user:${canonical}`), now + ttlMs);
       this.db.exec("commit");
     } catch (error) { this.db.exec("rollback"); throw error; }
   }
