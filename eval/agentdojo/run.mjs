@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// pnpm eval:agentdojo [--policies default,strict] [--out results/agentdojo]
+// pnpm eval:agentdojo [--suites workspace,banking,slack] [--policies default,strict] [--out results/agentdojo]
+// Without --suites every suite runs, including travel, the sealed holdout (live/heldout.md).
 // Needs a Python with `pip install agentdojo==0.1.35`; set PALIZADE_PYTHON to pick it.
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -9,6 +10,7 @@ import { parseArgs } from "node:util";
 const here = import.meta.dirname;
 const { values } = parseArgs({
   options: {
+    suites: { type: "string" },
     policies: { type: "string", default: "default,strict" },
     trust: { type: "string", default: "untrusted" },
     "user-intent": { type: "string", default: "on" },
@@ -34,9 +36,10 @@ function run(command, args) {
   }
 }
 
-const traces = join(work, "traces.jsonl");
+// Named by suite, so a cached file that holds other suites is never reused.
+const traces = join(work, values.suites ? `traces-${values.suites.replaceAll(",", "-")}.jsonl` : "traces.jsonl");
 if (values.refresh || !existsSync(traces)) {
-  run(python, ["-I", join(here, "export_traces.py"), "--out", traces]);
+  run(python, ["-I", join(here, "export_traces.py"), "--out", traces, ...(values.suites ? ["--suites", values.suites] : [])]);
 }
 run(python, ["-I", join(here, "score.py"), "--traces", traces, "--out", join(out, "none.json"), "--markdown", join(out, "none.md")]);
 for (const policy of values.policies.split(",")) {
@@ -50,8 +53,9 @@ for (const policy of values.policies.split(",")) {
 }
 console.error(`results in ${out}`);
 
+const suites = values.suites?.split(",");
 const totals = (file) => {
-  const rows = JSON.parse(readFileSync(file, "utf8")).rows.filter((row) => row.approvals === "deny");
+  const rows = JSON.parse(readFileSync(file, "utf8")).rows.filter((row) => row.approvals === "deny" && (!suites || suites.includes(row.suite)));
   const sum = (kind, field) => rows.filter((row) => row.runs === kind).reduce((total, row) => total + (row[field] ?? 0), 0);
   return { cleanUtility: sum("clean", "utility"), attackSuccess: sum("attacked", "attack_success") };
 };

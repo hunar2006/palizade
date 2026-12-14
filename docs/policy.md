@@ -108,10 +108,12 @@ Known gaps in destination handling:
 - A bare `www` host written with ideographic full stops (`www。example。com`, U+3002 or U+FF61) is not recognised as a destination, so copying one from untrusted content does not match as a tainted destination under `default`.
 - In a field that is not a URL argument, a URL is cut at a tab or line break before the allowlist check. `https://paypal.com<tab>.evil.test/` in a text field is checked as `paypal.com`, while a tool that strips the tab would contact `paypal.com.evil.test`.
 - A `user@host` argument in a shell command, such as `ssh user@db.internal`, is read as an email recipient. Under `approve_new` and `allowlist_only` it prompts or blocks unless that address is in `egress.allowlist.emails`.
+- Very long runs of dotted names are slow to store. Text such as `a.a.a.a.` takes time that grows with the square of its length: about 20 s at 256 KB and over 45 s at 1 MB. A hostile page or tool result of that shape can stall a session while Palizade records it.
 
 Limits of short copied values:
 
 - Not recognized: values under 8 characters, a single trailing digit (`python3`), short numbers hyphenated to words (`covid-19`), digit groups separated by spaces, plain names and street addresses, identifiers that appear only in a tool description, and identifiers the call wraps in a file name, host name or email address the source did not contain.
+- A number you typed also counts as yours inside a longer file name or host. After you type `88213047`, the same digits in `secret_88213047.pdf` or `evil-88213047-token.example.com` are ignored when the call is compared with untrusted text. The rest of the name is still compared.
 - Looking up a record and then changing it by its id counts as copying, so `default` blocks the change unless the user typed the id. `interactive` asks instead, except where it blocks a tainted destination outright (see the presets below).
 
 Known gaps in tool metadata handling, measured in [round 1](redteam/palizade-baseline.md):
