@@ -55,7 +55,7 @@ describe("user intent masking", () => {
   it("never throws, masks nothing unless asked, and only replaces stated values", () => {
     fc.assert(fc.property(anyText, (input) => {
       const stated = extractStatedObservables(input);
-      expect(maskStatedObservables(input, () => false)).toEqual({ text: input, masked: [] });
+      expect(maskStatedObservables(input, () => false)).toEqual({ text: input, prose: input, masked: [] });
       const all = maskStatedObservables(input, () => true);
       for (const value of all.masked) expect(stated).toContain(value);
       // Masked text holds no destination that was stated.

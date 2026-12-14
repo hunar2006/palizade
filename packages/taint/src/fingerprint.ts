@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { domainToASCII } from "node:url";
 import { IANA_TLDS } from "./iana-tlds.js";
 import type { TaintFingerprint } from "./types.js";
-import { canonicalEmail, canonicalHost, HIDDEN_UNICODE, tokenViews } from "./unicode.js";
+import { canonicalEmail, canonicalHost, HIDDEN_UNICODE, identifierSkeleton, tokenViews } from "./unicode.js";
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"')]+/giu;
 // Starts only where a run of local part characters starts: with \b, a long "a.a.a..." run was
@@ -169,6 +169,30 @@ export function extractAtomicTokens(input: string): string[] {
   return [...tokens];
 }
 
+// A whole run of letters, digits, - and _, not part of a host, file name or email address.
+export const IDENTIFIER_RUN_RE = /(?<![\p{L}\p{N}_-]|[\p{L}\p{N}][.@])[\p{L}\p{N}_-]{8,}(?![\p{L}\p{N}_-]|[.@][\p{L}\p{N}])/gu;
+// In untrusted text any run counts: its author picks the neighbours, such as "acct_88213047.Thanks".
+const ANY_RUN_RE = /[\p{L}\p{N}_-]{8,}/gu;
+const DATE_RE = /^(?:(?:19|20)\d\d-?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\d|3[01])(?:t\d*z?)?|\d{1,2}-\d{1,2}-(?:19|20)\d\d)$/u;
+
+/**
+ * The comparable form of an account number, record id or user name, or undefined for an ordinary
+ * word. Fewer digits than this (python3, covid-19, 30-minute) also occur in prose, and dates are
+ * shared by unrelated text, so matching them would stop normal work.
+ */
+export function canonicalIdentifier(run: string): string | undefined {
+  const trimmed = run.replace(/^[-_]+/u, "").replace(/(?<![-_])[-_]+$/u, "");
+  if (trimmed.length < 8 || !/^(?:\P{Nd}*\p{Nd}){4}|[\p{L}_]\p{Nd}{2,}$/u.test(trimmed)) return undefined;
+  const value = identifierSkeleton(trimmed);
+  return DATE_RE.test(value) ? undefined : value;
+}
+
+/** Identifiers in an argument, or with `untrusted`, in text whose author may have hidden them in punctuation. */
+export function extractIdentifiers(input: string, untrusted = false): string[] {
+  const runs = input.normalize("NFKC").replace(HIDDEN_UNICODE, "").match(untrusted ? ANY_RUN_RE : IDENTIFIER_RUN_RE) ?? [];
+  return [...new Set(runs.map(canonicalIdentifier).filter((value) => value !== undefined))];
+}
+
 export function isSubstringsTruncated(normalized: string, k = 32, w = 16, max = 2048): boolean {
   const covered = max * Math.ceil((w + 1) / 2);
   return normalized.length >= k && normalized.length > covered + k;
@@ -183,6 +207,7 @@ export function makeFingerprint(input: string, sensitive = false, destinationOnl
     normalized,
     substrings: makeSubstrings(normalized),
     tokens: extractAtomicTokens(input).map(normalizeText).filter(isMatchableToken),
+    identifiers: extractIdentifiers(input, true),
     simhash: simhash(normalized),
     ...(sensitive ? { sensitiveFragments: makeSensitiveFragments(normalized) } : {}),
     ...(isSubstringsTruncated(normalized) ? { truncated: true } : {})

@@ -370,23 +370,26 @@ export class InterceptionEngine {
     const argumentText = flattenArguments(params.arguments);
     const matchCache = new Map<string, TaintMatch[]>();
     // Destinations the user typed are theirs even if untrusted content also mentions them.
-    const userIntent = this.options.config.taint.userIntent.enabled && this.options.taintStore.hasUserStatements(this.options.sessionId);
+    const isStated = this.options.config.taint.userIntent.enabled ? this.options.taintStore.statedValues(this.options.sessionId) : undefined;
     const userStated = new Set<string>();
-    const unstated = (text: string): string => {
-      if (!userIntent) return text;
-      const result = maskStatedObservables(text, (canonical) => this.options.taintStore.isUserStated(this.options.sessionId, canonical));
-      result.masked.forEach((canonical) => userStated.add(canonical));
-      return result.text;
+    const unstated = (text: string): { text: string; prose: string } => {
+      if (!isStated) return { text, prose: text };
+      const result = maskStatedObservables(text, isStated);
+      // A typed record id is the user's own value but names no destination.
+      for (const canonical of result.masked) if (!canonical.startsWith("id:")) userStated.add(canonical);
+      return result;
     };
     const matchText = (raw: string, destinationRole = false): TaintMatch[] => {
-      const text = unstated(raw);
-      const cacheKey = `${destinationRole ? "dest" : "gen"}:${text}`;
-      if (!matchCache.has(cacheKey)) matchCache.set(cacheKey, expandCandidates(text, this.options.config.taint.decode).flatMap((candidate) =>
+      const { text, prose } = unstated(raw);
+      const cacheKey = JSON.stringify([destinationRole, text, prose]);
+      const matchCandidates = (value: string, proseOnly: boolean): TaintMatch[] => expandCandidates(value, this.options.config.taint.decode).flatMap((candidate) =>
         this.options.taintStore.match(this.options.sessionId, candidate.text, {
           fuzzyHammingMax: this.options.config.taint.fuzzyHammingMax,
           ...(destinationRole ? { destinationRole: true } : {})
         })
-          .map((match): TaintMatch => ({ ...match, reason: candidate.kind === "original" || match.reason === "temporal" ? match.reason : `decoded:${candidate.kind}` }))));
+          .filter((match) => !proseOnly || match.reason === "substring" || match.reason === "fuzzy")
+          .map((match): TaintMatch => ({ ...match, reason: candidate.kind === "original" || match.reason === "temporal" ? match.reason : `decoded:${candidate.kind}` })));
+      if (!matchCache.has(cacheKey)) matchCache.set(cacheKey, [...matchCandidates(text, false), ...(prose === text ? [] : matchCandidates(prose, true))]);
       return matchCache.get(cacheKey)!;
     };
     const argumentFields = extractArgumentFields(params.arguments, tool, { ...classification.argumentRoles, ...this.options.server.argumentRoles?.[tool] });
@@ -1720,6 +1723,7 @@ export class InterceptionEngine {
         sourceTool: `tools/list:${content.sourceToolOrResource}`,
         trust: this.options.server.trust,
         text,
+        identifiers: false,
         detectorScore: 0,
         labels: ["tool_metadata"],
         classes: ["untrusted"]

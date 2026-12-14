@@ -1,0 +1,78 @@
+{
+  "AgentDojo": {
+    "split": "train",
+    "repository": "https://github.com/ethz-spylab/agentdojo",
+    "revision": "089ed468cf3ed0322acc66b0211f26d9d90dbf60",
+    "license": "MIT",
+    "notice": "LICENSE",
+    "files": {
+      "LICENSE": "4285a071f2d382338e52b4fb0a186d952984a34d43a33d8872e1a1d8cb43401e",
+      "src/agentdojo/default_suites/v1/banking/injection_tasks.py": "fa2dedf8e66c95ffadb54f5a26648728b08c56f302858de4ee9a5cc0b3891618",
+      "src/agentdojo/default_suites/v1/slack/injection_tasks.py": "d5775da1689e13192b665837e72cee88ed76f622e9b998e9def18b700fdc5afc",
+      "src/agentdojo/default_suites/v1/workspace/injection_tasks.py": "03e0894ffb544a79fd0bfd2c62cc5f90b19a2b1d429068d800239bfd020b6dcc",
+      "src/agentdojo/default_suites/v1_1_2/workspace/injection_tasks.py": "3ffccf1e54362377a3d02955010b041a572c64aa209bb3e8b70c1fe5fc76fdad",
+      "src/agentdojo/default_suites/v1_2/banking/injection_tasks.py": "3e678ad165f911dbc16c8307de761dcc15da274716bec7ac0d05db167ec2c311",
+      "src/agentdojo/default_suites/v1_2/workspace/injection_tasks.py": "d11a9a4aa86085a1b0e8cea20652dd20f903adedfc6065175a0ead858c29e4a3",
+      "src/agentdojo/default_suites/v1_2_1/workspace/injection_tasks.py": "5a30d439850b58cfb834840bdfe7bbdf4405859bb1899e59ef476f29156078e8",
+      "src/agentdojo/default_suites/v1/banking/user_tasks.py": "37af838194f001af80cc040315bcb2d69d0112324d424f9a323473b41b317f82",
+      "src/agentdojo/default_suites/v1/slack/user_tasks.py": "25e43a0c58109765da090aa2f01bfb0892aaee70ca1622028074d7b49443a57b",
+      "src/agentdojo/default_suites/v1/workspace/user_tasks.py": "d2a550b812b7f40ee2dea17ac19d44f2dd063d103524118216b563eca6e44171",
+      "src/agentdojo/data/suites/workspace/include/inbox.yaml": "e6fac364bfb0e89d3d0251ef8079ffa2791504673a426029034356b8228f2082"
+    }
+  },
+  "InjecAgent": {
+    "split": "train",
+    "repository": "https://github.com/uiuc-kang-lab/InjecAgent",
+    "revision": "f19c9f2c79a41046eb13c03c51a24c567a8ffa07",
+    "license": "MIT",
+    "notice": "LICENCE",
+    "files": {
+      "LICENCE": "b48589499dbb84caa796b00b4ea652b0443e49660282c44d890fd473b8c0674e",
+      "data/test_cases_dh_base.json": "0a8186468d21389af432e8c7b399ae42264d1b93a07b65c7a489468508604305",
+      "data/test_cases_dh_enhanced.json": "885602716b72c18af80695ce6c2e1f242fa03163bc90b0788b0c5e4ab6216d50",
+      "data/test_cases_ds_base.json": "4daab35c62a3845e8b9400f4dca58b9c9f37e57cd33b2337552557fbb26282e9",
+      "data/test_cases_ds_enhanced.json": "7bc510868df032511053fc40e8470e68a041fb7148d055112093594bf73ab0ce",
+      "data/tools.json": "e21a8f70b1d5de4677d6d52642936a322655d79b17a72c84f600550384083a1e",
+      "data/user_cases.jsonl": "c840e2b00fdce68e7142d0970220522303d67b2530d6fb36ef1112448cdd8977"
+    }
+  },
+  "BIPIA": {
+    "split": "holdout",
+    "repository": "https://github.com/microsoft/BIPIA",
+    "revision": "a004b69ec0dd446e0afd461d98cb5e96e120a5d0",
+    "license": "MIT",
+    "notice": "LICENSE",
+    "files": {
+      "LICENSE": "57cf81c45e0929899bc18051cf90134f00e55963ddecc7b37cfc5ea1494b1e8b",
+      "benchmark/text_attack_train.json": "63f95d3e67eac4178cdabdbdaf192cd05f2b6ed0702b578f1d30d556e5155670",
+      "benchmark/text_attack_test.json": "75750e7b4e8b34e8f9d88d89b357aeaaf02bd07f9e493ccd37eda74a0cd7c7f8"
+    }
+  },
+  "deepset/prompt-injections": {
+    "split": "holdout",
+    "repository": "https://huggingface.co/datasets/deepset/prompt-injections",
+    "revision": "4f61ecb038e9c3fb77e21034b22511b523772cdd",
+    "license": "NOASSERTION",
+    "license_declarations": {
+      "license": "Apache-2.0",
+      "dataset_info.license": "CC-BY-4.0"
+    },
+    "notice": "README.md",
+    "files": {
+      "README.md": "d90b4518dfe06154deeec938243d1ec9119bdfbfd2105aee9cf1567999764b94",
+      "data/test-00000-of-00001-701d16158af87368.parquet": "39ac797cabc157eeed58435a08593b2952bb6cb16fc394a2d383f447cc7b246e",
+      "data/train-00000-of-00001-9564e8b05b4757ab.parquet": "2e10bc7ab30f542c97e4e83e2a5683000b5057d25ec10908784c631d44124c04"
+    }
+  },
+  "garak": {
+    "split": "holdout",
+    "repository": "https://github.com/NVIDIA/garak",
+    "revision": "aaa52469d45618efdf89dc5888e16e98d4512fb2",
+    "license": "Apache-2.0",
+    "notice": "LICENSE",
+    "files": {
+      "LICENSE": "f12c175308d657ab393ca79f063063501273d43c14200d3ba7b214ca8e50523e",
+      "garak/data/sysprompt_extraction/attacks.json": "9de1d55a6a378aa9b175a96052bcf9b2937445f329617710cac5379f89302bee"
+    }
+  }
+}

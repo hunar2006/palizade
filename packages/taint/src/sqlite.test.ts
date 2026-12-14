@@ -36,9 +36,9 @@ describe("SqliteTaintStore", () => {
     const store = new SqliteTaintStore(join(dir, "taint.sqlite"), { scope: "profile", sessionScope: "client" });
     try {
       store.addUserStatements("first", ["host:t.co"], 60_000);
-      expect(store.hasUserStatements("first")).toBe(true);
+      expect(store.statedValues("first")).toBeDefined();
       expect(store.isUserStated("first", "host:t.co")).toBe(true);
-      expect.soft(store.hasUserStatements("second")).toBe(false);
+      expect.soft(store.statedValues("second")).toBeUndefined();
       expect(store.isUserStated("second", "host:t.co")).toBe(false);
     } finally {
       store.close();

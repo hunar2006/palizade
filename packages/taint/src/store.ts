@@ -1,4 +1,4 @@
-import { canonicalDestinationUrl, canonicalFieldDestinations, extractDestinationObservables, makeFingerprint, hammingDistanceHex, normalizeText } from "./fingerprint.js";
+import { canonicalDestinationUrl, canonicalFieldDestinations, extractDestinationObservables, extractIdentifiers, makeFingerprint, hammingDistanceHex, normalizeText } from "./fingerprint.js";
 import { newTaintId, sha256 } from "./hash.js";
 import { emptySession, type SessionState } from "./session.js";
 import type { AddTaintInput, TaintClass, TaintMatch, TaintMatchOptions, TaintRecord, TaintStore, TemporalTaintConfig, TemporalTaintState } from "./types.js";
@@ -27,9 +27,9 @@ export class InMemoryTaintStore implements TaintStore {
     return undefined;
   }
 
-  hasUserStatements(_sessionId: string): boolean {
+  statedValues(sessionId: string): ((canonical: string) => boolean) | undefined {
     const now = Date.now();
-    return [...this.statements.values()].some((expiresAt) => expiresAt > now);
+    return [...this.statements.values()].some((expiresAt) => expiresAt > now) ? (canonical) => this.isUserStated(sessionId, canonical) : undefined;
   }
 
   isUserStated(_sessionId: string, canonical: string): boolean {
@@ -58,6 +58,7 @@ export class InMemoryTaintStore implements TaintStore {
 
   add(input: AddTaintInput): TaintRecord {
     const fingerprint = makeFingerprint(input.text, input.classes?.includes("sensitive"), input.destinationOnly);
+    if (input.identifiers === false) delete fingerprint.identifiers;
     fingerprint.destinationTokens = input.destinations ? [...input.destinations] : fingerprint.destinationTokens ?? extractDestinationObservables(input.text);
     const record: TaintRecord = {
       id: newTaintId(),
@@ -89,6 +90,7 @@ export class InMemoryTaintStore implements TaintStore {
   match(sessionId: string, text: string, options: TaintMatchOptions = {}): TaintMatch[] {
     const normalized = normalizeText(text);
     const incoming = makeFingerprint(text);
+    const incomingIdentifiers = new Set(extractIdentifiers(text));
     const destinationTokens = options.destinationRole ? new Set(canonicalFieldDestinations(text)) : undefined;
     const minNormalizedLength = options.minNormalizedLength ?? 16;
     const fuzzyHammingMax = options.fuzzyHammingMax ?? 7;
@@ -115,6 +117,7 @@ export class InMemoryTaintStore implements TaintStore {
       }
 
       const token = record.fingerprint.tokens.find((candidate) => incoming.tokens.includes(candidate)) ??
+        record.fingerprint.identifiers?.find((candidate) => incomingIdentifiers.has(candidate)) ??
         (destinationTokens && record.fingerprint.destinationTokens?.find((candidate) => destinationTokens.has(candidate)));
       if (token) {
         matches.push({ taintId: record.id, reason: "token", token, classes: record.classes });

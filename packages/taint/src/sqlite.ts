@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
-import { randomBytes } from "node:crypto";
-import { canonicalDestinationUrl, canonicalFieldDestinations, extractAtomicTokens, extractDestinationObservables, hammingDistanceHex, isMatchableToken, isSubstringsTruncated, makeSensitiveFragments, makeSubstrings, normalizeText, simhash } from "./fingerprint.js";
+import { createSecretKey, randomBytes, type KeyObject } from "node:crypto";
+import { canonicalDestinationUrl, canonicalFieldDestinations, extractAtomicTokens, extractDestinationObservables, extractIdentifiers, hammingDistanceHex, isMatchableToken, isSubstringsTruncated, makeSensitiveFragments, makeSubstrings, normalizeText, simhash } from "./fingerprint.js";
 import { canonicalHost } from "./unicode.js";
 import { hmacSha256Hex, newTaintId, sha256 } from "./hash.js";
 import { emptySession, type SessionState } from "./session.js";
@@ -61,7 +61,7 @@ export class SqliteTaintStore implements TaintStore {
   private readonly runId: string | undefined;
   private readonly ttlMs: number;
   private readonly sessionScope: SqliteTaintStoreOptions["sessionScope"];
-  private readonly hmacKey: Buffer;
+  private readonly hmacKey: KeyObject;
 
   constructor(private readonly path: string, options: SqliteTaintStoreOptions = {}) {
     this.scope = options.scope ?? "profile";
@@ -143,6 +143,7 @@ export class SqliteTaintStore implements TaintStore {
       fingerprint: {
         ...(input.destinationOnly ? { normalized: "", fragmentLength: 0, substrings: [], tokens: [], simhash: "" } :
           makeProtectedFingerprint(input.text, this.hmacKey, input.classes?.includes("sensitive"))),
+        identifiers: input.destinationOnly || input.identifiers === false ? [] : extractIdentifiers(input.text, true).map((identifier) => hmacSha256Hex(this.hmacKey, identifier)),
         destinationTokens: (input.destinations ?? extractDestinationObservables(input.text, input.destinationOnly)).map((token) => this.destinationKey(token))
       }
     };
@@ -177,13 +178,14 @@ export class SqliteTaintStore implements TaintStore {
   // Stored as keyed hashes, like fingerprints, so the database never holds the typed values.
   addUserStatements(sessionId: string, canonicals: string[], ttlMs: number): void {
     if (canonicals.length === 0) return;
-    const scopeId = this.statementKey(sessionId);
+    // Wrapped servers cannot see the client's session id, so a prompt hook also records under the taint scope they read.
+    const scopeIds = new Set([this.statementKey(sessionId), ...(this.sessionScope === "client" ? [this.scopeId(sessionId)] : [])]);
     const now = Date.now();
     const insert = this.db.prepare("insert into user_statements (scope_id, key, expires_at) values (?, ?, ?) on conflict(scope_id, key) do update set expires_at = excluded.expires_at");
     this.db.exec("begin immediate");
     try {
       this.db.prepare("delete from user_statements where expires_at <= ?").run(now);
-      for (const canonical of canonicals) insert.run(scopeId, this.destinationKey(`user:${canonical}`), now + ttlMs);
+      for (const scopeId of scopeIds) for (const canonical of canonicals) insert.run(scopeId, this.destinationKey(`user:${canonical}`), now + ttlMs);
       this.db.exec("commit");
     } catch (error) { this.db.exec("rollback"); throw error; }
   }
@@ -201,13 +203,15 @@ export class SqliteTaintStore implements TaintStore {
     return undefined;
   }
 
-  hasUserStatements(sessionId: string): boolean {
-    return this.db.prepare("select 1 from user_statements where scope_id = ? and expires_at > ? limit 1").get(this.statementKey(sessionId), Date.now()) !== undefined;
+  statedValues(sessionId: string): ((canonical: string) => boolean) | undefined {
+    const rows = this.db.prepare("select key from user_statements where scope_id = ? and expires_at > ?").all(this.statementKey(sessionId), Date.now()) as Array<{ key: string }>;
+    if (rows.length === 0) return undefined;
+    const keys = new Set(rows.map((row) => row.key));
+    return (canonical) => keys.has(this.destinationKey(`user:${canonical}`));
   }
 
   isUserStated(sessionId: string, canonical: string): boolean {
-    const row = this.db.prepare("select expires_at from user_statements where scope_id = ? and key = ?").get(this.statementKey(sessionId), this.destinationKey(`user:${canonical}`)) as { expires_at: number } | undefined;
-    return row !== undefined && row.expires_at > Date.now();
+    return this.statedValues(sessionId)?.(canonical) ?? false;
   }
 
   promotePersistent(id: string): void {
@@ -256,6 +260,8 @@ export class SqliteTaintStore implements TaintStore {
     const destinationTokens = options.destinationRole ? new Set(canonicalFieldDestinations(text).map((token) => this.destinationKey(token))) : undefined;
     const fuzzyHammingMax = options.fuzzyHammingMax ?? 7;
     const records = this.recordsForScope(sessionId, options.persistentOnly);
+    const incomingIdentifiers = new Set(records.some((record) => record.fingerprint.identifiers?.length)
+      ? extractIdentifiers(text).map((identifier) => hmacSha256Hex(this.hmacKey, identifier)) : []);
     const matches: TaintMatch[] = [];
 
     for (const record of records) {
@@ -275,6 +281,7 @@ export class SqliteTaintStore implements TaintStore {
       }
 
       const token = record.fingerprint.tokens.find((candidate) => incomingTokens.has(candidate)) ??
+        record.fingerprint.identifiers?.find((candidate) => incomingIdentifiers.has(candidate)) ??
         (destinationTokens && (record.fingerprint.destinationTokens ?? record.fingerprint.tokens).find((candidate) => destinationTokens.has(candidate)));
       if (token) {
         matches.push({ taintId: record.id, reason: "token", token, classes: record.classes });
@@ -466,9 +473,9 @@ function matchesClassFilter(classes: TaintClass[], filter: TaintClass[] | undefi
 
 // A tool result is fingerprinted to look up its provenance and again to store it; reuse the work.
 type ProtectedFingerprint = TaintFingerprint & { fragmentLength: number };
-const fingerprintCache = new Map<string, { key: Buffer; normalized: string; base: ProtectedFingerprint }>();
+const fingerprintCache = new Map<string, { key: KeyObject; normalized: string; base: ProtectedFingerprint }>();
 
-function makeProtectedFingerprint(input: string, key: Buffer, sensitive = false): ProtectedFingerprint {
+function makeProtectedFingerprint(input: string, key: KeyObject, sensitive = false): ProtectedFingerprint {
   let cached = fingerprintCache.get(input);
   if (!cached || !cached.key.equals(key)) {
     const normalized = normalizeText(input);
@@ -504,7 +511,7 @@ function canonicalizeToken(token: string): string {
   }
 }
 
-function loadOrCreateHmacKey(path: string): Buffer {
+function loadOrCreateHmacKey(path: string): KeyObject {
   mkdirSync(dirname(path), { recursive: true });
   if (!existsSync(path)) {
     try {
@@ -523,7 +530,8 @@ function loadOrCreateHmacKey(path: string): Buffer {
     }
   }
   if (!/^[\da-f]{64}$/iu.test(key)) throw new Error(`Invalid Palizade taint key: ${path}`);
-  return Buffer.from(key, "hex");
+  // A key object is prepared once; a raw buffer is imported again on every hash, over ten times slower.
+  return createSecretKey(Buffer.from(key, "hex"));
 }
 
 function dedupeMatches(matches: TaintMatch[]): TaintMatch[] {

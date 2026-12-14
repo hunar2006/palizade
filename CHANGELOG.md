@@ -8,6 +8,11 @@ All notable changes to the `palizade` npm package. Dates are release dates.
 
 - The opt-in `interactive` preset asks for eligible tainted destinations once per call, shows outgoing arguments and blocks when the destination cannot be reviewed safely. Cursor, Codex and Gemini hooks deny these calls. Claude Code quarantines the session when it receives the prompt.
 - Egress approval for invalid or empty-host destinations no longer offers a remembered grant.
+- Short identifiers copied from untrusted content (account numbers, record ids, uuids, user names with digits) now count as copied. Looking up a record and then changing it by its id is therefore blocked under `default` unless you typed the id in your prompt. Dates, ordinary words with digits and ids that appear only in tool descriptions do not count.
+
+### Fixed
+
+- Destinations you type in a hooked client are honored by wrapped MCP servers again. Under the default profile scope they count in every session of that profile for `taint.userIntent.ttlMs` (two hours).
 
 ## 0.4.0 (2026-10-21)
 

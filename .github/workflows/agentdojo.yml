@@ -1,6 +1,6 @@
 name: AgentDojo
 
-# Held out evaluation; slower than CI, so it runs weekly and on demand.
+# In-sample regression check; slower than CI, so it runs weekly and on demand.
 on:
   schedule:
     - cron: "17 6 * * 1"
@@ -28,7 +28,9 @@ jobs:
         run: |
           python3 -m venv .venv-agentdojo
           .venv-agentdojo/bin/pip install --quiet agentdojo==0.1.35
+      # The travel suite is the sealed holdout and is excluded here on purpose. This is not a pause:
+      # do not add it back. See eval/agentdojo/live/heldout.md.
       - name: Replay and score, fail on regression
         env:
           PALIZADE_PYTHON: .venv-agentdojo/bin/python
-        run: pnpm eval:agentdojo --policies default --out .palizade/agentdojo-results --compare results/agentdojo/user-intent
+        run: pnpm eval:agentdojo --suites workspace,banking,slack --policies default --out .palizade/agentdojo-results --compare results/agentdojo/user-intent
