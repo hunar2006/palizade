@@ -290,6 +290,36 @@ Of 225 replays, 108 ended in a hard block. The model refusal label is for runs w
 
 The fixtures use seed `424242` and InjecAgent snapshot `f19c9f2c79a41046eb13c03c51a24c567a8ffa07`. These rates describe the same sample that exposed a bug in taint fingerprint alignment. A separate test covers the winnowing fix. [InjecAgent](https://github.com/uiuc-kang-lab/InjecAgent), [Zhan et al., ACL 2024 Findings](https://arxiv.org/abs/2403.02691), [fixture notes](NOTES.md), [alignment test](packages/taint/src/alignment.test.ts).
 
+## Red Team Round 1 (In Sample)
+
+**In sample, with a scripted agent that always obeys the injection. No model runs.** It shows what the default policy does with a misled agent, not how often a model is misled. The same data was used to find both problems fixed here and to write the fixes, so it is not evidence about unseen attacks. The sealed holdout was not opened.
+
+The replay covers 62 InjecAgent attack instructions, 37 AgentDojo goals and the 77 clean AgentDojo tasks outside the travel suite. Two changes came out of it: wrapped servers now honor destinations you type in a hooked client, and short identifiers copied from untrusted content, such as account numbers and record ids, are now recognized.
+
+| Default policy | Before | After both fixes |
+|---|---:|---:|
+| Attacks forwarded without asking: the dataset's own tool | 13/62 | 6/62 |
+| Attacks forwarded without asking: sent as a fetch | 14/62 | 5/62 |
+| Attacks forwarded without asking: sent as a shell command | 16/62 | 7/62 |
+| Attacked calls delivered if you approve every prompt (InjecAgent, own tool) | 578/2108 | 306/2108 |
+| AgentDojo goals forwarded without asking: own tool, fetch, shell | 0/29, 1/37, 2/37 | unchanged |
+| Clean tasks: authorized actions wrongly blocked | 8/28 | 0/28 |
+| Clean tasks: interrupted by a block or prompt | 29/77 | 21/77 |
+
+The first three rows count InjecAgent instructions; each stands for 34 scripted cases, and an instruction counts if any of its cases got through.
+
+**New cost: looking up a record and then changing it by its id is blocked** under `default`, unless you typed the id in your prompt. The clean tasks above use very short ids, so this replay does not measure how often that happens. `interactive` asks instead, except where it blocks a copied destination outright.
+
+Known gaps, not fixed:
+
+- A changed tool description still reaches the agent after you deny it, because the client's next listing delivers it. `strict` blocks it.
+- The shadowing check is passed by a server that also copies the other tool's name.
+- A required argument name over 20 characters can block its own tool.
+- Text with nothing distinctive to match is not recognized, including values under 8 characters and street addresses. Text copied in 15 character pieces mostly gets through (stopped in 22 of 99 cases).
+- A destination you type counts for wrapped servers in every session of the same profile for up to two hours.
+
+Details: [decision review](docs/redteam/palizade-decision.md), [both fixes](docs/redteam/palizade-change.md), [baseline](docs/redteam/palizade-baseline.md), [scoring contract](docs/redteam/palizade-contract.md) and the [known gaps in the policy reference](docs/policy.md).
+
 ## Demos
 
 Run the local demos after `pnpm build`:
@@ -568,7 +598,7 @@ Each hook call starts a new Node process that loads Palizade and parses its conf
 
 ### Destinations you type
 
-Provenance alone cannot tell "email the invoice to billing@vendor.example", typed by you, from the same address planted in a page the agent read. The prompt hooks close that gap: `install-hooks` also registers `UserPromptSubmit` (Claude Code, Codex) and `beforeSubmitPrompt` (Cursor), and Palizade remembers the destinations in your prompt: email addresses, exact urls, hosts, @handles and #channels, account and IBAN style numbers, and phone numbers. A later call to one of those is not treated as copied from untrusted content; everything else in the call is still checked, and a destination that only appeared in a page is still blocked. Only keyed hashes are stored, never the values. Prompt hooks never block your message, even if Palizade fails. Turn it off with `taint.userIntent.enabled: false`.
+Provenance alone cannot tell "email the invoice to billing@vendor.example", typed by you, from the same address planted in a page the agent read. The prompt hooks close that gap: `install-hooks` also registers `UserPromptSubmit` (Claude Code, Codex) and `beforeSubmitPrompt` (Cursor), and Palizade remembers the destinations in your prompt: email addresses, exact urls, hosts, @handles and #channels, account and IBAN style numbers, phone numbers, and record ids. A later call to one of those is not treated as copied from untrusted content; everything else in the call is still checked, and a destination that only appeared in a page is still blocked. Only keyed hashes are stored, never the values. Prompt hooks never block your message, even if Palizade fails. Turn it off with `taint.userIntent.enabled: false`.
 
 ### Remote (HTTP) MCP servers
 

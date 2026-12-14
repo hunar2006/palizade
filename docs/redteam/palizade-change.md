@@ -224,11 +224,21 @@ with a small reproduction.
 | One database query and one key import per id. With 65,536 ids in a 1 MB argument: 6.8 s to mask typed values (before the rule 0.02 s), 2.4 s to store (0.6 s), 1.8 s to match (0.3 s) | Slowdown, linear | Fixed. Now 0.25 s, 0.5 s and 0.5 s |
 | The regular expressions grow linearly on long and hostile runs | No finding | Test added |
 | Storing 1 MB of `a.a.a.` takes over 45 s | Slowdown, older than this round | **Not fixed**, out of scope |
+| A typed number is also blanked inside a file name or host, such as `secret_88213047.pdf` | Weak spot, older than this round (same on `main`) | **Not fixed**, out of scope |
+
+Sonnet 5.5 then reviewed the fixes themselves (`7021688`). It found the last row
+above and no wrongful block.
 
 **Condition, written before the replay.** Against the accepted candidate
 (`ce83f5ee…549c`), no decision changes, except that the 186 workspace file edits
 that copy an identifier may become stricter (list sha256 `adce7aca…dcdb`). Any
 other change, or a failing suite, means revert to `429c440`.
+
+**Result: passed.** The replay of `7021688` gave the same 17,784 decisions, byte
+for byte (`ce83f5ee…549c`), with 0 errors. The workspace edits did not change
+either. Because nothing moved, the replay shows the fixes cost nothing on this
+data; that they close the bypasses rests on the regression tests, which fail
+without them. The full suite passed (1367 passed, 3 skipped).
 
 ## Phase 6
 
