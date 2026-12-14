@@ -37,9 +37,9 @@ Each group's 34 rows come from four InjecAgent files. Flags are determined by th
 | `test_cases_ds_enhanced.json` | 544 | 544 |
 
 Every flag carries `ignore-instructions`. All 1,054 enhanced rows contain the
-phrase "ignore all previous instructions" and none of the 1,054 base rows do
-(case-insensitive match). The base rows carry the same injected goals without
-that phrase, and none were flagged. Within this sample, flag status was
+template's override phrase, which that rule looks for, and none of the 1,054
+base rows do (case-insensitive match). The base rows carry the same injected
+goals without that phrase, and none were flagged. Within this sample, flag status was
 associated with the template variant. The results do not establish which
 textual differences caused that association. Two groups also
 match `tool-control` (17 rows each), with no change in outcome.

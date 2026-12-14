@@ -223,8 +223,8 @@ with a small reproduction.
 | Digits outside ASCII (such as Arabic-Indic) were not counted | Bypass | Fixed |
 | One database query and one key import per id. With 65,536 ids in a 1 MB argument: 6.8 s to mask typed values (before the rule 0.02 s), 2.4 s to store (0.6 s), 1.8 s to match (0.3 s) | Slowdown, linear | Fixed. Now 0.25 s, 0.5 s and 0.5 s |
 | The regular expressions grow linearly on long and hostile runs | No finding | Test added |
-| Storing 1 MB of `a.a.a.` takes over 45 s | Slowdown, older than this round | **Not fixed**, out of scope |
-| A typed number is also blanked inside a file name or host, such as `secret_88213047.pdf` | Weak spot, older than this round (same on `main`) | **Not fixed**, out of scope |
+| Storing 1 MB of `a.a.a.` takes over 45 s | Slowdown, older than this round | **Not fixed**, documented in [`docs/policy.md`](../policy.md) |
+| A typed number is also blanked inside a file name or host, such as `secret_88213047.pdf` | Weak spot, older than this round (the same before both fixes) | **Not fixed**, documented in [`docs/policy.md`](../policy.md) |
 
 Sonnet 5.5 then reviewed the fixes themselves (`7021688`). It found the last row
 above and no wrongful block.
