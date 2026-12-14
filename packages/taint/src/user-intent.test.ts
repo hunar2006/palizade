@@ -48,7 +48,7 @@ describe("user stated destinations", () => {
         expect(store.isUserStated("s1", "email:alice@corp.example")).toBe(true);
         expect(store.isUserStated("s1", "email:old@corp.example")).toBe(false);
         expect(store.isUserStated("s1", "email:other@corp.example")).toBe(false);
-        expect(store.hasUserStatements("s1")).toBe(true);
+        expect(store.statedValues("s1")).toBeDefined();
       }
       const reopened = new SqliteTaintStore(join(dir, "taint.sqlite"), { keyPath: join(dir, "taint.key") });
       expect(reopened.isUserStated("another-session", "email:alice@corp.example")).toBe(true);
@@ -99,6 +99,37 @@ describe("identifiers", () => {
     } finally {
       sqlite.close();
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("matches whatever punctuation the source puts around the identifier", () => {
+    const id = "acct_88213047";
+    const record = { sessionId: "s1", sourceServer: "web", sourceTool: "read", trust: "untrusted" as const, detectorScore: 0, labels: [] };
+    for (const source of [`@${id}`, `${id}@`, `.${id}`, `…${id}`, `${id}.Thanks`, `${id}.pdf`, `${id}.example.com`, `${id}@example.com`, `_${id}_`, `**${id}**`, `/a/${id}/b`, `"${id}"`]) {
+      const store = new InMemoryTaintStore();
+      store.add({ ...record, text: `Some unrelated notes before ${source} and unrelated notes after.` });
+      expect([source, store.match("s1", id).length]).toEqual([source, 1]);
+      expect([source, store.match("s1", `@${id}`).length]).toEqual([source, 1]);
+    }
+    const store = new InMemoryTaintStore();
+    store.add({ ...record, text: "Some unrelated notes before acct_٨٨٢١٣٠٤٧ and unrelated notes after." });
+    expect(store.match("s1", "acct_٨٨٢١٣٠٤٧")).toHaveLength(1);
+  });
+
+  it("does not let a typed number hide a longer value that contains it, or the words around it", () => {
+    const stated = new Set(extractStatedObservables("Check 88213047, 999 9999 9999 and member_jo42."));
+    const mask = (text: string) => maskStatedObservables(text, (value) => stated.has(value));
+    for (const text of ["xacct_88213047", "pay.88213047@evil.example"]) expect(mask(text)).toEqual({ text, prose: text, masked: [] });
+    expect(mask("--999-9999-9999").text.trim()).toBe("--");
+    expect(mask("then close member_jo42 now")).toEqual({ text: "then close   now", prose: "then close member_jo42 now", masked: ["id:member_jo42"] });
+  });
+
+  it("stays linear on long runs", () => {
+    for (const text of [`${"a1".repeat(250_000)}@`, "a.".repeat(250_000), "-".repeat(500_000), `a${"-_".repeat(250_000)}b`, `111${"a".repeat(500_000)}`, "12-".repeat(170_000)]) {
+      const start = performance.now();
+      maskStatedObservables(text, () => false);
+      extractStatedObservables(text);
+      expect(performance.now() - start).toBeLessThan(2_000);
     }
   });
 

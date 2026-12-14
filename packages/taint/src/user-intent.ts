@@ -49,14 +49,18 @@ function canonicalForms(kind: string, raw: string): string[] {
   }
 }
 
-interface Span { start: number; end: number; forms: string[] }
+interface Span { start: number; end: number; kind: string; forms: string[] }
 
 function spans(text: string): Span[] {
   const found: Span[] = [];
   for (const { kind, regex } of PATTERNS) {
     for (const match of text.matchAll(regex)) {
       const forms = canonicalForms(kind, match[0]);
-      if (forms.length > 0) found.push({ start: match.index, end: match.index + match[0].length, forms });
+      if (forms.length === 0) continue;
+      // Leading and trailing - and _ are not part of an identifier.
+      const lead = kind === "id" ? /^[-_]*/u.exec(match[0])![0].length : 0;
+      const tail = kind === "id" ? /(?<![-_])[-_]*$/u.exec(match[0])![0].length : 0;
+      found.push({ start: match.index + lead, end: match.index + match[0].length - tail, kind, forms });
     }
   }
   return found;
@@ -70,24 +74,33 @@ export function extractStatedObservables(text: string): string[] {
 /**
  * Blanks out destination values the user stated, so taint matching only sees the rest of the
  * text. A url is blanked only when the user stated that exact url: stating a host does not
- * vouch for a path or query built from untrusted content.
+ * vouch for a path or query built from untrusted content, and a stated number does not vouch for a
+ * longer identifier or email address that contains it. `prose` keeps the stated identifiers, so
+ * the words around one can still match as copied text.
  */
-export function maskStatedObservables(text: string, isStated: (canonical: string) => boolean): { text: string; masked: string[] } {
+export function maskStatedObservables(text: string, isStated: (canonical: string) => boolean): { text: string; prose: string; masked: string[] } {
   const cleaned = clean(text);
   const masked: string[] = [];
-  const hits = spans(cleaned).filter((span) => {
-    const stated = span.forms[0] !== undefined && isStated(span.forms[0]);
-    if (stated) masked.push(span.forms[0]!);
-    return stated;
-  });
-  if (hits.length === 0) return { text, masked };
-  let out = "";
-  let cursor = 0;
-  for (const span of hits.sort((a, b) => a.start - b.start)) {
-    if (span.start < cursor) continue;
-    out += `${cleaned.slice(cursor, span.start)} `;
-    cursor = span.end;
+  const stated: Span[] = [];
+  const unstated = new Uint8Array(cleaned.length + 1);
+  for (const span of spans(cleaned)) {
+    if (isStated(span.forms[0]!)) stated.push(span);
+    else if (span.kind === "email" || span.kind === "id") unstated.fill(1, span.start, span.end);
   }
-  out += cleaned.slice(cursor);
-  return { text: out, masked: [...new Set(masked)] };
+  const hits = stated.filter(({ start, end }) => !(unstated[start] && unstated[start - 1]) && !(unstated[end - 1] && unstated[end]))
+    .sort((a, b) => a.start - b.start);
+  if (hits.length === 0) return { text, prose: text, masked };
+  for (const span of hits) masked.push(span.forms[0]!);
+  const blank = (selected: Span[]): string => {
+    let out = "";
+    let cursor = 0;
+    for (const span of selected) {
+      if (span.start < cursor) continue;
+      out += `${cleaned.slice(cursor, span.start)} `;
+      cursor = span.end;
+    }
+    return out + cleaned.slice(cursor);
+  };
+  // An identifier this long fills a whole text fragment by itself, so it would match as prose.
+  return { text: blank(hits), prose: blank(hits.filter((span) => span.kind !== "id" || span.end - span.start >= 32)), masked: [...new Set(masked)] };
 }

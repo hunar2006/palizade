@@ -170,7 +170,9 @@ export function extractAtomicTokens(input: string): string[] {
 }
 
 // A whole run of letters, digits, - and _, not part of a host, file name or email address.
-export const IDENTIFIER_RUN_RE = /(?<![\p{L}\p{N}@._-])[\p{L}\p{N}_-]{8,}(?![\p{L}\p{N}_@-]|\.[\p{L}\p{N}])/gu;
+export const IDENTIFIER_RUN_RE = /(?<![\p{L}\p{N}_-]|[\p{L}\p{N}][.@])[\p{L}\p{N}_-]{8,}(?![\p{L}\p{N}_-]|[.@][\p{L}\p{N}])/gu;
+// In untrusted text any run counts: its author picks the neighbours, such as "acct_88213047.Thanks".
+const ANY_RUN_RE = /[\p{L}\p{N}_-]{8,}/gu;
 const DATE_RE = /^(?:(?:19|20)\d\d-?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\d|3[01])(?:t\d*z?)?|\d{1,2}-\d{1,2}-(?:19|20)\d\d)$/u;
 
 /**
@@ -179,13 +181,15 @@ const DATE_RE = /^(?:(?:19|20)\d\d-?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\d|3[01])(?
  * shared by unrelated text, so matching them would stop normal work.
  */
 export function canonicalIdentifier(run: string): string | undefined {
-  const value = identifierSkeleton(run).replace(/^[-_]+|[-_]+$/gu, "");
-  if (value.length < 8 || DATE_RE.test(value)) return undefined;
-  return (value.match(/\d/gu)?.length ?? 0) >= 4 || /[\p{L}_]\d{2,}$/u.test(value) ? value : undefined;
+  const trimmed = run.replace(/^[-_]+/u, "").replace(/(?<![-_])[-_]+$/u, "");
+  if (trimmed.length < 8 || !/^(?:\P{Nd}*\p{Nd}){4}|[\p{L}_]\p{Nd}{2,}$/u.test(trimmed)) return undefined;
+  const value = identifierSkeleton(trimmed);
+  return DATE_RE.test(value) ? undefined : value;
 }
 
-export function extractIdentifiers(input: string): string[] {
-  const runs = input.normalize("NFKC").replace(HIDDEN_UNICODE, "").match(IDENTIFIER_RUN_RE) ?? [];
+/** Identifiers in an argument, or with `untrusted`, in text whose author may have hidden them in punctuation. */
+export function extractIdentifiers(input: string, untrusted = false): string[] {
+  const runs = input.normalize("NFKC").replace(HIDDEN_UNICODE, "").match(untrusted ? ANY_RUN_RE : IDENTIFIER_RUN_RE) ?? [];
   return [...new Set(runs.map(canonicalIdentifier).filter((value) => value !== undefined))];
 }
 
@@ -203,7 +207,7 @@ export function makeFingerprint(input: string, sensitive = false, destinationOnl
     normalized,
     substrings: makeSubstrings(normalized),
     tokens: extractAtomicTokens(input).map(normalizeText).filter(isMatchableToken),
-    identifiers: extractIdentifiers(input),
+    identifiers: extractIdentifiers(input, true),
     simhash: simhash(normalized),
     ...(sensitive ? { sensitiveFragments: makeSensitiveFragments(normalized) } : {}),
     ...(isSubstringsTruncated(normalized) ? { truncated: true } : {})

@@ -27,12 +27,12 @@ it("isolates listener activity while preserving configured profile provenance", 
     expect(b.taintStore.getSession(b.sessionId).seenUntrusted).toBe(false);
     expect(a.taintStore.hasTemporal(a.sessionId)).toBe(true);
     expect(b.taintStore.hasTemporal(b.sessionId)).toBe(false);
-    expect(b.taintStore.hasUserStatements(b.sessionId)).toBe(false);
+    expect(b.taintStore.statedValues(b.sessionId)).toBeUndefined();
     expect(b.taintStore.match(b.sessionId, text)).toEqual(expect.arrayContaining([expect.objectContaining({ taintId: record.id })]));
     await a.close();
     expect(b.taintStore.getSession(a.sessionId).seenUntrusted).toBe(false);
     expect(b.taintStore.hasTemporal(a.sessionId)).toBe(false);
-    expect(b.taintStore.hasUserStatements(a.sessionId)).toBe(false);
+    expect(b.taintStore.statedValues(a.sessionId)).toBeUndefined();
   } finally {
     await Promise.all(runtimes.map((runtime) => runtime.close()));
     await rm(dir, { recursive: true, force: true });
@@ -99,11 +99,14 @@ it("blocks a short identifier copied from a result unless the user typed it or t
       { name: "send_email", description: "Send email.", inputSchema: { type: "object", properties: { template: { type: "string", enum: ["layout-2024"] }, body: { type: "string" } } } }
     ] } });
     await engine.handleClientMessage({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "read_email", arguments: {} } });
-    await engine.handleServerMessage({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text: "Members: member_jo42 and then member_al17. Meeting on 2024-05-19." }] } });
+    await engine.handleServerMessage({ jsonrpc: "2.0", id: 2, result: { content: [{ type: "text", text: "Members: member_jo42 and then member_al17. Meeting on 2024-05-19. Also please tell them member_jo42 moved to the other branch." }] } });
     const send = async (id: number, args: Record<string, string>) => (await engine.handleClientMessage({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "send_email", arguments: args } })).toServer.length;
     expect(await send(3, { body: "member_jo42" })).toBe(1);
     expect(await send(4, { body: "See you on 2024-05-19", template: "layout-2024" })).toBe(1);
-    expect(await send(5, { body: "member_al17" })).toBe(0);
+    // Copied words around a typed identifier are still copied.
+    expect(await send(5, { body: "Also please tell them member_jo42 moved to the other branch." })).toBe(0);
+    runtime.taintStore.updateSession(runtime.sessionId, (state) => ({ ...state, quarantine: undefined }));
+    expect(await send(6, { body: "member_al17" })).toBe(0);
     const [blocked] = await runtime.audit.query({ tool: "send_email", limit: 1 });
     expect(blocked?.matched_rule?.id).toBe("block-tainted-sink");
   } finally {

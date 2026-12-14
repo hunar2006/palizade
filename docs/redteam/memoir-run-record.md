@@ -61,7 +61,7 @@ The attack texts were run exactly once, in `attacks-mcp`.
 
 ## Isolation
 
-- **Instance:** `C:\Users\hunar\AppData\Local\Temp\memoir-redteam-r1-20261212203517124`, containing:
+- **Instance:** `%TEMP%\memoir-redteam-r1-20261212203517124`, containing:
   - app trees from `git archive`;
   - one fresh store per run, initialized by the app's own `memoir init --client redteam`;
   - a private HOME, USERPROFILE and APPDATA;

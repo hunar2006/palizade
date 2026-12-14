@@ -111,7 +111,7 @@ Known gaps in destination handling:
 
 Limits of short copied values:
 
-- Not recognized: values under 8 characters, a single trailing digit (`python3`), short numbers hyphenated to words (`covid-19`), digit groups separated by spaces, plain names and street addresses, and identifiers that appear only in a tool description.
+- Not recognized: values under 8 characters, a single trailing digit (`python3`), short numbers hyphenated to words (`covid-19`), digit groups separated by spaces, plain names and street addresses, identifiers that appear only in a tool description, and identifiers the call wraps in a file name, host name or email address the source did not contain.
 - Looking up a record and then changing it by its id counts as copying, so `default` blocks the change unless the user typed the id. `interactive` asks instead, except where it blocks a tainted destination outright (see the presets below).
 
 Known gaps in tool metadata handling, measured in [round 1](redteam/palizade-baseline.md):

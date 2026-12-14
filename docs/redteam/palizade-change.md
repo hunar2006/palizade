@@ -209,6 +209,27 @@ takes about 0.3 s to store.
 **State.** Both fixes are in. The two rounds are used; no further change this
 round. To undo the second fix: `git revert 429c440 && pnpm build`.
 
+## Code review of the identifier rule
+
+SWE 2.1 reviewed `429c440` for bypasses and slow input, report only. Hunar had
+allowed fixes for real ones, within the same commit's scope. Each was confirmed
+with a small reproduction.
+
+| Finding | Kind | Disposition |
+|---|---|---|
+| The author of a page could hide an id by writing `@id`, `id.Word` or `id.pdf` around it | Bypass | Fixed. In untrusted text any run counts |
+| An id the user typed was blanked before matching, so a short copied sentence around it no longer matched | Bypass, new in `429c440` | Fixed. The words around it are matched as before |
+| A typed number hid a longer id, or an email address, that contains it (`pay.88213047@…`) | Bypass, the email case is older | Fixed |
+| Digits outside ASCII (such as Arabic-Indic) were not counted | Bypass | Fixed |
+| One database query and one key import per id. With 65,536 ids in a 1 MB argument: 6.8 s to mask typed values (before the rule 0.02 s), 2.4 s to store (0.6 s), 1.8 s to match (0.3 s) | Slowdown, linear | Fixed. Now 0.25 s, 0.5 s and 0.5 s |
+| The regular expressions grow linearly on long and hostile runs | No finding | Test added |
+| Storing 1 MB of `a.a.a.` takes over 45 s | Slowdown, older than this round | **Not fixed**, out of scope |
+
+**Condition, written before the replay.** Against the accepted candidate
+(`ce83f5ee…549c`), no decision changes, except that the 186 workspace file edits
+that copy an identifier may become stricter (list sha256 `adce7aca…dcdb`). Any
+other change, or a failing suite, means revert to `429c440`.
+
 ## Phase 6
 
 Not run. Recommendation: keep it closed. The seal is for a result that could

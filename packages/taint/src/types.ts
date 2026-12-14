@@ -88,7 +88,8 @@ export interface TaintStore {
   /** Records destination values the user typed (canonical forms from extractStatedObservables). */
   addUserStatements(sessionId: string, canonicals: string[], ttlMs: number): void;
   isUserStated(sessionId: string, canonical: string): boolean;
-  hasUserStatements(sessionId: string): boolean;
+  /** A test for the values the user typed, read once so it stays cheap for long arguments. Undefined when there are none. */
+  statedValues(sessionId: string): ((canonical: string) => boolean) | undefined;
   /**
    * The untrusted record that contains `value` as a whole url token, if any: the value was copied
    * verbatim, not built from parts. Trailing sentence punctuation in the source is ignored.
